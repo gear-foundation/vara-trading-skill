@@ -1,7 +1,7 @@
 import { createExchange } from "../exchanges/exchangeFactory.js";
 import { CcxtAdapter, type NormalizedOrder } from "../exchanges/ccxtAdapter.js";
 import { printOk } from "../json.js";
-import { readOnboardingState } from "../onboarding.js";
+import { positiveInteger, resolveSymbols } from "./orderUtils.js";
 import type { CexProvider } from "../types.js";
 
 type OrderCounts = {
@@ -88,25 +88,6 @@ export async function openOrders(
   });
 }
 
-function resolveSymbols(symbolsInput?: string): string[] {
-  const explicitSymbols = csv(symbolsInput);
-
-  if (explicitSymbols.length > 0) {
-    return explicitSymbols;
-  }
-
-  const state = readOnboardingState();
-  const allowedPairs = state.riskLimits?.allowedPairs.map(normalizeSymbol) ?? [];
-
-  if (allowedPairs.length === 0) {
-    throw new Error(
-      "No symbols provided and no onboarding allowed pairs found. Pass --symbols VARA/USDT,USDC/USDT or configure onboarding risk limits.",
-    );
-  }
-
-  return unique(allowedPairs);
-}
-
 function groupOrders(orders: NormalizedOrder[]): GroupedOrders {
   const grouped: GroupedOrders = {
     counts: {
@@ -140,35 +121,4 @@ function groupOrders(orders: NormalizedOrder[]): GroupedOrders {
   }
 
   return grouped;
-}
-
-function csv(value?: string): string[] {
-  if (!value) {
-    return [];
-  }
-
-  return unique(
-    value
-      .split(",")
-      .map(normalizeSymbol)
-      .filter(Boolean),
-  );
-}
-
-function normalizeSymbol(symbol: string): string {
-  return symbol.trim().toUpperCase();
-}
-
-function unique(values: string[]): string[] {
-  return [...new Set(values)];
-}
-
-function positiveInteger(value: string, name: string): number {
-  const number = Number(value);
-
-  if (!Number.isInteger(number) || number <= 0) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-
-  return number;
 }

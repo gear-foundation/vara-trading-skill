@@ -122,6 +122,8 @@ vara-agent orderbook --provider mexc --symbol VARA/USDT --limit 10
 vara-agent balance --provider mexc
 vara-agent open-orders --provider mexc
 vara-agent orders --provider mexc
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --interval 5m --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --order-id "<order-id>" --interval 30s --limit 50
 vara-agent withdrawal-guide --provider mexc --asset USDT --network TRC20 --amount 10 --address-confirmed
 vara-agent buy --provider mexc --symbol VARA/USDT --quote-amount 10 --mode dry-run
 vara-agent limit-buy --provider mexc --symbol VARA/USDT --quote-amount 2 --price 0.000605 --mode dry-run
@@ -173,14 +175,19 @@ Withdrawals are irreversible once accepted by the exchange. Use address allowlis
 
 ## Order Management
 
-Use `open-orders` to see currently active exchange orders. Use `orders` to fetch recent order history and grouped counts for open, closed, canceled, and other statuses.
+Use `open-orders` to see currently active exchange orders. Use `orders` to fetch recent order history and grouped counts for open, closed, canceled, and other statuses. Use `watch --orders` to poll orders and print fill/status-change events as JSON lines.
 
 If `--symbols` is omitted, the CLI uses the allowed pairs configured in onboarding risk limits.
 
 ```bash
 vara-agent open-orders --provider mexc --symbols VARA/USDT,USDC/USDT --limit 50
 vara-agent orders --provider mexc --symbols VARA/USDT,USDC/USDT --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT,USDC/USDT --interval 5m --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --order-id "<order-id>" --interval 30s --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --interval 30s --limit 50 --once
 ```
+
+The watcher is read-only polling. It does not run a backend, daemon, or automatic trading strategy. When `--order-id` is provided, the watcher stops automatically after that tracked order becomes closed, filled, canceled, cancelled, expired, or rejected. Use `--keep-running` only when you explicitly want polling to continue after the tracked order is finished.
 
 Canceling an order is a real exchange action and requires the exact order id plus `--confirm`:
 

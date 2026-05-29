@@ -1,4 +1,5 @@
 import type { CurrencyInterface, Exchange, Market } from "ccxt";
+import { randomBytes } from "node:crypto";
 import { Decimal } from "decimal.js";
 import { getMaxOrderUsd } from "../config.js";
 
@@ -7,6 +8,8 @@ type OrderBookLevel = {
   amount: string;
   total: string;
 };
+
+type OrderIntent = "mb" | "ms" | "lb" | "ls";
 
 export type NormalizedOrder = {
   id: string | null;
@@ -24,6 +27,7 @@ export type NormalizedOrder = {
   average: string | null;
   status: string | null;
   fee: unknown;
+  trades: unknown;
 };
 
 export type NormalizedBalance = {
@@ -307,15 +311,30 @@ export class CcxtAdapter {
 
     if (this.exchange.has["createMarketBuyOrderWithCost"]) {
       const fn = this.exchange.createMarketBuyOrderWithCost?.bind(this.exchange);
+      const clientOrderId = createClientOrderId("mb");
 
       if (!fn) {
         throw new Error("createMarketBuyOrderWithCost is marked as supported but method is missing");
       }
 
-      return normalizeOrder(await fn(symbol, new Decimal(quoteAmount).toNumber()));
+      return await this.normalizeSubmittedOrder(
+        symbol,
+        await fn(symbol, new Decimal(quoteAmount).toNumber(), { clientOrderId }),
+        clientOrderId,
+      );
     }
 
-    return normalizeOrder(await this.exchange.createMarketBuyOrder(symbol, new Decimal(estimatedBaseAmount).toNumber()));
+    const clientOrderId = createClientOrderId("mb");
+
+    return await this.normalizeSubmittedOrder(
+      symbol,
+      await this.exchange.createMarketBuyOrder(
+        symbol,
+        new Decimal(estimatedBaseAmount).toNumber(),
+        { clientOrderId },
+      ),
+      clientOrderId,
+    );
   }
 
   async limitBuyByQuoteAmount(
@@ -356,11 +375,18 @@ export class CcxtAdapter {
       };
     }
 
-    return normalizeOrder(await this.exchange.createLimitBuyOrder(
+    const clientOrderId = createClientOrderId("lb");
+
+    return await this.normalizeSubmittedOrder(
       symbol,
-      new Decimal(preciseAmount).toNumber(),
-      new Decimal(precisePrice).toNumber(),
-    ));
+      await this.exchange.createLimitBuyOrder(
+        symbol,
+        new Decimal(preciseAmount).toNumber(),
+        new Decimal(precisePrice).toNumber(),
+        { clientOrderId },
+      ),
+      clientOrderId,
+    );
   }
 
   async marketSellBaseAmount(
@@ -393,7 +419,17 @@ export class CcxtAdapter {
       };
     }
 
-    return normalizeOrder(await this.exchange.createMarketSellOrder(symbol, new Decimal(preciseAmount).toNumber()));
+    const clientOrderId = createClientOrderId("ms");
+
+    return await this.normalizeSubmittedOrder(
+      symbol,
+      await this.exchange.createMarketSellOrder(
+        symbol,
+        new Decimal(preciseAmount).toNumber(),
+        { clientOrderId },
+      ),
+      clientOrderId,
+    );
   }
 
   async limitSellBaseAmount(
@@ -430,11 +466,90 @@ export class CcxtAdapter {
       };
     }
 
-    return normalizeOrder(await this.exchange.createLimitSellOrder(
+    const clientOrderId = createClientOrderId("ls");
+
+    return await this.normalizeSubmittedOrder(
       symbol,
-      new Decimal(preciseAmount).toNumber(),
-      new Decimal(precisePrice).toNumber(),
-    ));
+      await this.exchange.createLimitSellOrder(
+        symbol,
+        new Decimal(preciseAmount).toNumber(),
+        new Decimal(precisePrice).toNumber(),
+        { clientOrderId },
+      ),
+      clientOrderId,
+    );
+  }
+
+  private async normalizeSubmittedOrder(
+    symbol: string,
+    submittedOrder: unknown,
+    clientOrderId?: string,
+  ): Promise<NormalizedOrder> {
+    let normalized = normalizeOrder(submittedOrder);
+    normalized = applyClientOrderId(normalized, clientOrderId);
+
+    if (!needsOrderEnrichment(normalized)) {
+      return normalized;
+    }
+
+    const orderId = normalized.id;
+
+    if (!orderId) {
+      return normalized;
+    }
+
+    const fetchedOrder = await this.tryFetchOrder(orderId, symbol);
+
+    if (fetchedOrder) {
+      normalized = mergeNormalizedOrders(normalized, normalizeOrder(fetchedOrder));
+      normalized = applyClientOrderId(normalized, clientOrderId);
+    }
+
+    const fetchedTrades = await this.tryFetchOrderTrades(orderId, symbol);
+
+    if (fetchedTrades) {
+      normalized = mergeNormalizedOrderWithTrades(normalized, fetchedTrades);
+      normalized = applyClientOrderId(normalized, clientOrderId);
+    }
+
+    return normalized;
+  }
+
+  private async tryFetchOrder(orderId: string, symbol: string): Promise<unknown | null> {
+    const exchange = this.exchange as Exchange & {
+      fetchOrder?: (id: string, symbol?: string) => Promise<unknown>;
+    };
+
+    if (this.exchange.has["fetchOrder"] === false || !exchange.fetchOrder) {
+      return null;
+    }
+
+    try {
+      return await exchange.fetchOrder(orderId, symbol);
+    } catch {
+      return null;
+    }
+  }
+
+  private async tryFetchOrderTrades(orderId: string, symbol: string): Promise<unknown[] | null> {
+    const exchange = this.exchange as Exchange & {
+      fetchOrderTrades?: (
+        id: string,
+        symbol?: string,
+        since?: number,
+        limit?: number,
+      ) => Promise<unknown[]>;
+    };
+
+    if (this.exchange.has["fetchOrderTrades"] === false || !exchange.fetchOrderTrades) {
+      return null;
+    }
+
+    try {
+      return await exchange.fetchOrderTrades(orderId, symbol, undefined, 50);
+    } catch {
+      return null;
+    }
   }
 
   private async loadCurrencies(): Promise<Record<string, CurrencyInterface>> {
@@ -537,7 +652,156 @@ export function normalizeOrder(order: unknown): NormalizedOrder {
     average: decimalOrNull(record.average),
     status: stringOrNull(record.status),
     fee: record.fee ?? record.fees ?? null,
+    trades: record.trades ?? null,
   };
+}
+
+function createClientOrderId(intent: OrderIntent): string {
+  return `t-v${intent}-${Date.now().toString(36)}-${randomBytes(2).toString("hex")}`;
+}
+
+function applyClientOrderId(
+  order: NormalizedOrder,
+  clientOrderId: string | undefined,
+): NormalizedOrder {
+  if (!clientOrderId || order.client_order_id) {
+    return order;
+  }
+
+  return {
+    ...order,
+    client_order_id: clientOrderId,
+  };
+}
+
+function needsOrderEnrichment(order: NormalizedOrder): boolean {
+  if (!order.id) {
+    return false;
+  }
+
+  return [
+    order.status,
+    order.filled,
+    order.remaining,
+    order.cost,
+    order.average,
+    order.fee,
+  ].some((value) => value === null) || isZero(order.amount) || hasNoTrades(order.trades);
+}
+
+function mergeNormalizedOrders(
+  base: NormalizedOrder,
+  fetched: NormalizedOrder,
+): NormalizedOrder {
+  return {
+    id: fetched.id ?? base.id,
+    client_order_id: fetched.client_order_id ?? base.client_order_id,
+    timestamp: fetched.timestamp ?? base.timestamp,
+    datetime: fetched.datetime ?? base.datetime,
+    symbol: fetched.symbol ?? base.symbol,
+    type: fetched.type ?? base.type,
+    side: fetched.side ?? base.side,
+    price: fetched.price ?? base.price,
+    amount: fetched.amount ?? base.amount,
+    filled: fetched.filled ?? base.filled,
+    remaining: fetched.remaining ?? base.remaining,
+    cost: fetched.cost ?? base.cost,
+    average: fetched.average ?? base.average,
+    status: fetched.status ?? base.status,
+    fee: fetched.fee ?? base.fee,
+    trades: hasNoTrades(fetched.trades) ? base.trades : fetched.trades,
+  };
+}
+
+function mergeNormalizedOrderWithTrades(
+  order: NormalizedOrder,
+  trades: unknown[],
+): NormalizedOrder {
+  const summary = summarizeTrades(trades);
+
+  if (!summary) {
+    return {
+      ...order,
+      trades,
+    };
+  }
+
+  return {
+    ...order,
+    amount: shouldUseTradeValue(order.amount) ? summary.filled : order.amount,
+    filled: shouldUseTradeValue(order.filled) ? summary.filled : order.filled,
+    cost: shouldUseTradeValue(order.cost) ? summary.cost : order.cost,
+    average: shouldUseTradeValue(order.average) ? summary.average : order.average,
+    fee: order.fee ?? summary.fees,
+    trades,
+  };
+}
+
+function summarizeTrades(trades: unknown[]): {
+  filled: string;
+  cost: string;
+  average: string;
+  fees: unknown;
+} | null {
+  let filled = new Decimal(0);
+  let cost = new Decimal(0);
+  const fees: unknown[] = [];
+
+  for (const trade of trades) {
+    const record = asRecord(trade);
+    const amount = decimalOrUndefined(record.amount);
+    const tradeCost = decimalOrUndefined(record.cost);
+    const price = decimalOrUndefined(record.price);
+
+    if (amount) {
+      filled = filled.plus(amount);
+    }
+
+    if (tradeCost) {
+      cost = cost.plus(tradeCost);
+    } else if (amount && price) {
+      cost = cost.plus(amount.mul(price));
+    }
+
+    if (record.fee) {
+      fees.push(record.fee);
+    }
+  }
+
+  if (filled.lte(0)) {
+    return null;
+  }
+
+  const average = cost.gt(0)
+    ? cost.div(filled)
+    : new Decimal(0);
+
+  return {
+    filled: filled.toString(),
+    cost: cost.toString(),
+    average: average.toString(),
+    fees: fees.length > 0 ? fees : null,
+  };
+}
+
+function hasNoTrades(trades: unknown): boolean {
+  return !Array.isArray(trades) || trades.length === 0;
+}
+
+function shouldUseTradeValue(value: string | null): boolean {
+  return value === null || isZero(value);
+}
+
+function isZero(value: string | null): boolean {
+  if (value === null) {
+    return false;
+  }
+
+  try {
+    return new Decimal(value).isZero();
+  } catch {
+    return false;
+  }
 }
 
 function decimalOrUndefined(value: unknown): Decimal | undefined {

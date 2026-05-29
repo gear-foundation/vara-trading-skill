@@ -2,6 +2,10 @@ export function printJson(data: unknown): void {
   console.log(JSON.stringify(data, null, 2));
 }
 
+export function printJsonLine(data: unknown): void {
+  console.log(JSON.stringify(data));
+}
+
 export function printOk(data: Record<string, unknown>): void {
   printJson({
     ok: true,

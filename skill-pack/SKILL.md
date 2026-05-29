@@ -1,6 +1,6 @@
 ---
 name: vara-trading-skill
-description: "Use when an agent needs to set up or operate the local vara-agent CLI for CEX spot trading: onboarding, market checks, balances, tickers, order books, explicit dry-run/live spot orders, order history, cancellations, and explicitly confirmed withdrawals. Active first release supports MEXC and Gate.io. Do not use for investment advice, autonomous trading, or inferred trades."
+description: "Use when an agent needs to set up or operate the local vara-agent CLI for CEX spot trading: onboarding, market checks, balances, tickers, order books, explicit dry-run/live spot orders, order history, order watching, cancellations, and explicitly confirmed withdrawals. Active first release supports MEXC and Gate.io. Do not use for investment advice, autonomous trading, or inferred trades."
 license: MIT
 metadata:
   author: gear-foundation
@@ -69,8 +69,11 @@ Read only the recipe needed for the user's request:
 - `skills/get_balance.md` - fetch account balances.
 - `skills/get_ticker.md` - fetch ticker data.
 - `skills/get_orderbook.md` - fetch order book depth.
+- `skills/trade_guidance.md` - explain trade options, market-making style plans, risks, and dry-run next steps without giving investment advice.
 - `skills/get_open_orders.md` - fetch active orders.
 - `skills/get_orders.md` - fetch order history and status counts.
+- `skills/watch_orders.md` - poll order history/open orders and report fills, cancellations, and status changes.
+- `skills/watch_order_until_done.md` - after placing an order, track its returned order id and stop automatically when it reaches a terminal state.
 - `skills/cancel_order.md` - cancel an explicit order id.
 - `skills/buy_spot.md`, `skills/sell_spot.md` - market spot orders.
 - `skills/limit_buy_spot.md`, `skills/limit_sell_spot.md` - limit spot orders.
@@ -127,6 +130,8 @@ vara-agent ticker --provider mexc --symbol VARA/USDT
 vara-agent orderbook --provider mexc --symbol VARA/USDT --limit 10
 vara-agent open-orders --provider mexc
 vara-agent orders --provider mexc
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --interval 5m --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --order-id "<order-id>" --interval 30s --limit 50
 vara-agent cancel-order --provider mexc --symbol VARA/USDT --order-id "<order-id>" --confirm
 vara-agent withdrawal-guide --provider mexc --asset USDT --network TRC20 --amount 10 --address-confirmed
 vara-agent withdrawal-check --provider mexc --asset USDT --network TRC20 --amount 10 --address "<address>"
@@ -249,8 +254,12 @@ Order management commands:
 ```bash
 vara-agent open-orders --provider mexc --symbols VARA/USDT,USDC/USDT --limit 50
 vara-agent orders --provider mexc --symbols VARA/USDT,USDC/USDT --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT,USDC/USDT --interval 5m --limit 50
+vara-agent watch --orders --provider mexc --symbols VARA/USDT --order-id "<order-id>" --interval 30s --limit 50
 vara-agent cancel-order --provider mexc --symbol VARA/USDT --order-id "<order-id>" --confirm
 ```
+
+When watching an order created by a trade command, read `skills/watch_order_until_done.md` and pass its returned exchange `id` as `--order-id`. The watcher stops automatically when that tracked order becomes closed, filled, canceled, cancelled, expired, or rejected. Use `--keep-running` only if the user explicitly asks to continue polling after the tracked order is finished.
 
 Withdrawal guidance command:
 

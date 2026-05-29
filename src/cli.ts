@@ -16,6 +16,7 @@ import { limitBuySpot } from "./commands/limitBuy.js";
 import { limitSellSpot } from "./commands/limitSell.js";
 import { openOrders, orders } from "./commands/orders.js";
 import { sellSpot } from "./commands/sell.js";
+import { watchOrders } from "./commands/watch.js";
 import { withdrawAsset, withdrawalCheck, withdrawalGuide } from "./commands/withdrawal.js";
 import type { CexProvider, ExecutionMode, TradeSide } from "./types.js";
 
@@ -144,6 +145,39 @@ program
   .action(async (options) => {
     try {
       await openOrders(options.provider as CexProvider, options.symbols, options.limit);
+    } catch (error) {
+      printError(error);
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command("watch")
+  .description("Poll exchange orders and print order change events as JSON lines")
+  .requiredOption("--provider <provider>", "mexc | gateio")
+  .option("--orders", "Watch order changes")
+  .option("--symbols <symbols>", "comma-separated market symbols, e.g. VARA/USDT,USDC/USDT")
+  .option("--interval <interval>", "poll interval, e.g. 30s, 5m, 1h", "5m")
+  .option("--limit <limit>", "maximum recent orders per symbol", "50")
+  .option("--order-id <id>", "track one exchange order id")
+  .option("--stop-on-terminal", "stop after a filled or canceled order event")
+  .option("--keep-running", "continue polling even if the tracked order becomes terminal")
+  .option("--once", "Fetch one snapshot and exit")
+  .option("--max-iterations <count>", "stop after this many polling iterations")
+  .action(async (options) => {
+    try {
+      await watchOrders({
+        provider: options.provider as CexProvider,
+        orders: options.orders === true,
+        symbols: options.symbols,
+        interval: options.interval,
+        limit: options.limit,
+        orderId: options.orderId,
+        once: options.once === true,
+        maxIterations: options.maxIterations,
+        stopOnTerminal: options.stopOnTerminal === true,
+        keepRunning: options.keepRunning === true,
+      });
     } catch (error) {
       printError(error);
       process.exitCode = 1;

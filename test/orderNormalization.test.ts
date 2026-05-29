@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Exchange } from "ccxt";
 
-import { CcxtAdapter, normalizeOrder } from "../src/exchanges/ccxtAdapter.ts";
+import { CcxtAdapter, normalizeOrder, type NormalizedOrder } from "../src/exchanges/ccxtAdapter.ts";
 
 test("normalizeOrder handles incomplete MEXC order responses", () => {
   assert.deepEqual(normalizeOrder({
@@ -29,6 +29,7 @@ test("normalizeOrder handles incomplete MEXC order responses", () => {
     average: null,
     status: null,
     fee: null,
+    trades: [],
   });
 });
 
@@ -65,6 +66,7 @@ test("normalizeOrder handles full Gate.io order responses and treats ids as stri
     average: null,
     status: "open",
     fee: [{ currency: "USDT", cost: "0" }],
+    trades: null,
   });
 });
 
@@ -95,10 +97,90 @@ test("openOrders normalizes exchange-specific order id formats", async () => {
   assert.equal(orders[1]?.status, "open");
 });
 
-test("market buy live response is normalized when MEXC returns sparse create order data", async () => {
+test("market buy live response is enriched when MEXC returns sparse create order data", async () => {
+  let submittedClientOrderId: string | undefined;
   const adapter = new CcxtAdapter(fakeExchange({
     has: {
       createMarketBuyOrderWithCost: true,
+      fetchOrder: true,
+      fetchOrderTrades: true,
+    },
+    createMarketBuyOrderWithCost: async (_symbol, _cost, params?: { clientOrderId?: string }) => {
+      submittedClientOrderId = params?.clientOrderId;
+
+      return {
+        id: "C02__market-buy",
+        symbol: "VARA/USDT",
+        type: "market",
+        side: "buy",
+        amount: 0,
+        trades: [],
+      };
+    },
+    fetchOrder: async (id, symbol) => ({
+      id,
+      symbol,
+      type: "market",
+      side: "buy",
+      status: "closed",
+      amount: "3533.56",
+      filled: "3533.56",
+      remaining: "0",
+      cost: "2",
+      average: "0.000566",
+      fee: { currency: "VARA", cost: "0" },
+    }),
+    fetchOrderTrades: async () => [
+      {
+        id: "trade-1",
+        symbol: "VARA/USDT",
+        amount: "3533.56",
+        price: "0.000566",
+        cost: "2",
+        fee: { currency: "VARA", cost: "0" },
+      },
+    ],
+  }), "mexc");
+
+  const result = await adapter.marketBuyByQuoteAmount("VARA/USDT", "2", false) as NormalizedOrder;
+  const clientOrderId = assertGeneratedClientOrderId(result.client_order_id, "mb");
+
+  assert.equal(submittedClientOrderId, clientOrderId);
+  assert.deepEqual(result, {
+    id: "C02__market-buy",
+    client_order_id: clientOrderId,
+    timestamp: null,
+    datetime: null,
+    symbol: "VARA/USDT",
+    type: "market",
+    side: "buy",
+    price: null,
+    amount: "3533.56",
+    filled: "3533.56",
+    remaining: "0",
+    cost: "2",
+    average: "0.000566",
+    status: "closed",
+    fee: { currency: "VARA", cost: "0" },
+    trades: [
+      {
+        id: "trade-1",
+        symbol: "VARA/USDT",
+        amount: "3533.56",
+        price: "0.000566",
+        cost: "2",
+        fee: { currency: "VARA", cost: "0" },
+      },
+    ],
+  });
+});
+
+test("market buy falls back to sparse normalized response when enrichment is unavailable", async () => {
+  const adapter = new CcxtAdapter(fakeExchange({
+    has: {
+      createMarketBuyOrderWithCost: true,
+      fetchOrder: false,
+      fetchOrderTrades: false,
     },
     createMarketBuyOrderWithCost: async () => ({
       id: "C02__market-buy",
@@ -110,9 +192,12 @@ test("market buy live response is normalized when MEXC returns sparse create ord
     }),
   }), "mexc");
 
-  assert.deepEqual(await adapter.marketBuyByQuoteAmount("VARA/USDT", "2", false), {
+  const result = await adapter.marketBuyByQuoteAmount("VARA/USDT", "2", false) as NormalizedOrder;
+  const clientOrderId = assertGeneratedClientOrderId(result.client_order_id, "mb");
+
+  assert.deepEqual(result, {
     id: "C02__market-buy",
-    client_order_id: null,
+    client_order_id: clientOrderId,
     timestamp: null,
     datetime: null,
     symbol: "VARA/USDT",
@@ -126,22 +211,32 @@ test("market buy live response is normalized when MEXC returns sparse create ord
     average: null,
     status: null,
     fee: null,
+    trades: [],
   });
 });
 
 test("limit buy live response is normalized when MEXC returns only id price and amount", async () => {
+  let submittedClientOrderId: string | undefined;
   const adapter = new CcxtAdapter(fakeExchange({
-    createLimitBuyOrder: async (_symbol, amount, price) => ({
-      id: "C02__limit-buy",
-      symbol: "VARA/USDT",
-      price,
-      amount,
-    }),
+    createLimitBuyOrder: async (_symbol, amount, price, params?: { clientOrderId?: string }) => {
+      submittedClientOrderId = params?.clientOrderId;
+
+      return {
+        id: "C02__limit-buy",
+        symbol: "VARA/USDT",
+        price,
+        amount,
+      };
+    },
   }), "mexc");
 
-  assert.deepEqual(await adapter.limitBuyByQuoteAmount("VARA/USDT", "2", "0.000605", false), {
+  const result = await adapter.limitBuyByQuoteAmount("VARA/USDT", "2", "0.000605", false) as NormalizedOrder;
+  const clientOrderId = assertGeneratedClientOrderId(result.client_order_id, "lb");
+
+  assert.equal(submittedClientOrderId, clientOrderId);
+  assert.deepEqual(result, {
     id: "C02__limit-buy",
-    client_order_id: null,
+    client_order_id: clientOrderId,
     timestamp: null,
     datetime: null,
     symbol: "VARA/USDT",
@@ -155,6 +250,55 @@ test("limit buy live response is normalized when MEXC returns only id price and 
     average: null,
     status: null,
     fee: null,
+    trades: null,
+  });
+});
+
+test("limit buy live response is enriched when MEXC returns sparse create order data", async () => {
+  const adapter = new CcxtAdapter(fakeExchange({
+    has: {
+      fetchOrder: true,
+    },
+    createLimitBuyOrder: async (_symbol, amount, price) => ({
+      id: "C02__limit-buy",
+      symbol: "VARA/USDT",
+      price,
+      amount,
+    }),
+    fetchOrder: async (id, symbol) => ({
+      id,
+      symbol,
+      type: "limit",
+      side: "buy",
+      price: "0.000605",
+      amount: "3305.785123966942",
+      filled: "0",
+      remaining: "3305.785123966942",
+      cost: "0",
+      status: "open",
+    }),
+  }), "mexc");
+
+  const result = await adapter.limitBuyByQuoteAmount("VARA/USDT", "2", "0.000605", false) as NormalizedOrder;
+  const clientOrderId = assertGeneratedClientOrderId(result.client_order_id, "lb");
+
+  assert.deepEqual(result, {
+    id: "C02__limit-buy",
+    client_order_id: clientOrderId,
+    timestamp: null,
+    datetime: null,
+    symbol: "VARA/USDT",
+    type: "limit",
+    side: "buy",
+    price: "0.000605",
+    amount: "3305.785123966942",
+    filled: "0",
+    remaining: "3305.785123966942",
+    cost: "0",
+    average: null,
+    status: "open",
+    fee: null,
+    trades: null,
   });
 });
 
@@ -256,6 +400,16 @@ test("limit sell pre-flight validates amount and cost before create order", asyn
   );
   assert.equal(createCalled, false);
 });
+
+function assertGeneratedClientOrderId(
+  value: string | null,
+  intent: "mb" | "lb",
+): string {
+  assert.equal(typeof value, "string");
+  assert.match(value, new RegExp(`^t-v${intent}-[a-z0-9]+-[a-f0-9]{4}$`));
+  assert.ok(value.length <= 28);
+  return value;
+}
 
 function fakeExchange(overrides: Partial<Exchange> = {}): Exchange {
   return {

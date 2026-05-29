@@ -4,7 +4,7 @@ description: "Use when an agent needs to set up or operate the local vara-agent 
 license: MIT
 metadata:
   author: gear-foundation
-  version: "0.1.1"
+  version: "0.1.3"
 ---
 
 # Local Spot Trading Skill

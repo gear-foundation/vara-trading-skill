@@ -25,7 +25,7 @@ const program = new Command();
 program
   .name("vara-agent")
   .description("Local spot trading execution CLI")
-  .version("0.1.1");
+  .version("0.1.3");
 
 registerOnboardingCommand(program);
 

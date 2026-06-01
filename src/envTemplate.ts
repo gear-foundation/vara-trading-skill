@@ -1,10 +1,10 @@
 export const envTemplate = `# Global local agent settings
 VARA_AGENT_DRY_RUN=true
 VARA_AGENT_MAX_ORDER_USD=100
-VARA_AGENT_ALLOWED_EXCHANGES=mexc,gateio
-VARA_AGENT_ALLOWED_QUOTES=USDT
+VARA_AGENT_ALLOWED_EXCHANGES=mexc,gateio,coinbase
+VARA_AGENT_ALLOWED_QUOTES=USDT,USD,USDC,EUR
 
-# Future providers are kept in code but disabled in the active first release flow.
+# Future providers are kept in code but disabled in the active release flow.
 VARA_AGENT_ENABLE_FUTURE_PROVIDERS=false
 
 # Withdrawal capability is high risk and disabled by default.
@@ -26,6 +26,9 @@ MEXC_API_SECRET=
 GATEIO_API_KEY=
 GATEIO_API_SECRET=
 
+COINBASE_API_KEY=
+COINBASE_API_SECRET=
+
 # Optional dedicated withdrawal API keys
 # Use only if VARA_AGENT_ENABLE_WITHDRAWALS=true.
 # These keys may require withdrawal permission and should be restricted with address/IP allowlists whenever the exchange supports it.
@@ -35,9 +38,6 @@ MEXC_WITHDRAW_API_SECRET=
 
 GATEIO_WITHDRAW_API_KEY=
 GATEIO_WITHDRAW_API_SECRET=
-
-COINBASE_API_KEY=
-COINBASE_API_SECRET=
 
 CRYPTOCOM_API_KEY=
 CRYPTOCOM_API_SECRET=

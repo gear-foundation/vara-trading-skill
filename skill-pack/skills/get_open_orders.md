@@ -12,7 +12,7 @@ If `symbols` is omitted, the CLI uses onboarding allowed pairs.
 
 ## Required Input
 
-- `provider`: mexc or gateio
+- `provider`: mexc, gateio, or coinbase
 - `symbols`: optional comma-separated market symbols, for example VARA/USDT,USDC/USDT
 - `limit`: maximum open orders per symbol, usually 20 or 50
 

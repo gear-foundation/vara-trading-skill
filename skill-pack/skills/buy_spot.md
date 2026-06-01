@@ -11,7 +11,7 @@ Do not use this skill for:
 
 ## Required Input
 
-- `provider`: mexc or gateio
+- `provider`: mexc, gateio, or coinbase
 - `symbol`: for example VARA/USDT, USDC/USDT, BTC/USDT
 - `quote_amount`: amount of quote currency to spend
 - `mode`: dry-run or live

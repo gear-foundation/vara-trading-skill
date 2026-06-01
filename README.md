@@ -69,7 +69,10 @@ Continue through the wizard:
 vara-agent onboarding understand
 vara-agent onboarding choose-integration --integration mexc
 vara-agent onboarding choose-integration --integration gateio
-vara-agent onboarding choose-integration --integration both
+vara-agent onboarding choose-integration --integration coinbase
+vara-agent onboarding choose-integration --integration mexc,coinbase
+vara-agent onboarding choose-integration --integration gateio,coinbase
+vara-agent onboarding choose-integration --integration all
 ```
 
 For machine-readable output:
@@ -78,7 +81,11 @@ For machine-readable output:
 vara-agent onboarding --json
 ```
 
-Active first release onboarding supports CEX trading on MEXC, Gate.io, or both. CEX live trading requires completing the full wizard, including checklist, local credentials, risk limits, validation, dry-run, and final confirmation. Coinbase, Crypto.com, Exolix, Banxa, and DEX/on-chain flows remain planned future integrations.
+Active onboarding supports CEX trading on MEXC, Gate.io, Coinbase, custom comma-separated selections, or all active exchanges. CEX live trading requires completing the full wizard, including checklist, local credentials, risk limits, validation, dry-run, and final confirmation. Crypto.com, Exolix, Banxa, and DEX/on-chain flows remain planned future integrations.
+
+For custom exchange selection, use comma-separated exchange IDs such as `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`.
+
+Coinbase VARA note: `VARA/USDC` and `VARA/USD` are useful Coinbase market examples. `VARA/USDT` was not observed during testing, so run `check-market` before adding a Coinbase pair to live risk limits.
 
 CEX local credential setup:
 
@@ -100,14 +107,14 @@ After CEX setup is complete:
 
 ```bash
 vara-agent onboarding connect --credentials-local
-vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets VARA,USDT,USDC --allowed-pairs VARA/USDT,USDC/USDT --max-slippage-percent 1
+vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets VARA,USDT,USDC,USD --allowed-pairs VARA/USDT,USDC/USDT,VARA/USDC,VARA/USD --max-slippage-percent 1
 vara-agent onboarding validate
 vara-agent onboarding dry-run
 vara-agent onboarding final-confirm --confirm
 ```
 
-`--allowed-assets` is a comma-separated list of asset tickers, for example `VARA,USDT,USDC`.
-`--allowed-pairs` is a comma-separated list of market symbols, for example `VARA/USDT,USDC/USDT`.
+`--allowed-assets` is a comma-separated list of asset tickers, for example `VARA,USDT,USDC,USD`.
+`--allowed-pairs` is a comma-separated list of market symbols, for example `VARA/USDT,USDC/USDT,VARA/USDC,VARA/USD`.
 `onboarding validate` loads markets and fetches balances to test the configured API credentials.
 
 ## Run
@@ -117,7 +124,9 @@ vara-agent init-config
 vara-agent onboarding
 vara-agent routes --side buy --asset VARA --quote USDT --amount 20
 vara-agent check-market --provider mexc --symbol VARA/USDT
+vara-agent check-market --provider coinbase --symbol VARA/USD
 vara-agent ticker --provider mexc --symbol VARA/USDT
+vara-agent ticker --provider coinbase --symbol VARA/USD
 vara-agent orderbook --provider mexc --symbol VARA/USDT --limit 10
 vara-agent balance --provider mexc
 vara-agent open-orders --provider mexc
@@ -136,6 +145,8 @@ vara-agent sell --provider mexc --symbol USDC/USDT --base-amount 10 --mode dry-r
 ## Withdrawal Flow
 
 Withdrawals are supported as an explicit high-risk capability. They are disabled by default and require dedicated withdrawal API keys plus local allowlists.
+
+Withdrawal commands currently support MEXC and Gate.io. Coinbase is active for CEX trading and read-only order workflows, not withdrawal automation.
 
 Use `withdrawal-guide` to see the setup and risk checklist:
 
@@ -251,6 +262,26 @@ MEXC_API_SECRET=<paste MEXC Secret Key here>
 
 - Secret Key may be shown only once; never paste it into chat
 
+Coinbase setup:
+
+- Open Coinbase Developer Platform / Advanced Trade API key management
+- Create a dedicated API key for this agent
+- Scope the key to the portfolio this agent should trade from
+- Enable View
+- Enable Trade
+- Do not enable Transfer permissions for normal trading setup
+- IP whitelist is optional
+- Copy the API Key name and API Secret shown by Coinbase
+- Open `~/.vara-trading-agent/.env` and fill these exact lines:
+
+```bash
+COINBASE_API_KEY=<paste Coinbase API Key name here>
+COINBASE_API_SECRET=<paste Coinbase API Secret here>
+```
+
+- Secret may be shown only once; never paste it into chat
+- Coinbase withdrawal/transfer automation is not part of normal trading setup
+
 Required permissions:
 
 - Read / View account data
@@ -266,6 +297,6 @@ Create a separate API key only for this agent. Never paste API keys or secrets i
 
 Use trading limits, a separate subaccount, and only funds you are willing to trade.
 
-## First Release Scope
+## Release Scope
 
-The active first release supports MEXC and Gate.io CEX trading, local onboarding, read-only market/account checks, order placement, order management, withdrawal checks, and explicitly confirmed API withdrawals. Coinbase, Crypto.com, Exolix real swap execution, Banxa checkout creation, Vara wallet validation, DEX trading, monitoring, conditional orders, arbitrage, and automatic route optimization remain future plans.
+The active release supports MEXC, Gate.io, and Coinbase CEX trading, local onboarding, read-only market/account checks, order placement, order management, tracked-order watching, withdrawal checks, and explicitly confirmed API withdrawals for supported withdrawal providers. Crypto.com, Exolix real swap execution, Banxa checkout creation, Vara wallet validation, DEX trading, 24/7 autonomous monitoring, conditional orders, arbitrage, and automatic route optimization remain future plans.

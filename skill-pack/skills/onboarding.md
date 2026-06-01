@@ -24,7 +24,7 @@ The agent should keep this command running and answer prompts by sending the use
 At the risk warning step, show the full warning before asking for `1` or `2`:
 
 ```text
-This agent can analyze spot markets and execute CEX trades on MEXC and Gate.io after setup.
+This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.
 
 Crypto trading is risky. Start with dry-run or small amounts.
 ```
@@ -44,7 +44,7 @@ vara-agent onboarding --json
 ## Active Flow
 
 1. Welcome / Risk Warning
-2. Choose Exchange: MEXC, Gate.io, or both
+2. Choose Exchange: MEXC, Gate.io, Coinbase, custom comma-separated selection, or all active exchanges
 3. Show exchange setup instructions
 4. Confirm safety checklist
 5. Confirm credentials are saved locally
@@ -55,6 +55,8 @@ vara-agent onboarding --json
 10. Ready
 
 The flow should be continuous until either the user cancels or the wizard reaches an external setup task, such as creating API keys and saving them in `~/.vara-trading-agent/.env`.
+
+When showing `Custom selection`, explain that the next answer must be comma-separated exchange IDs, for example `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`.
 
 Validation must test configured CEX API credentials by loading markets and fetching balances. Do not describe validation as only checking that env variables exist.
 
@@ -72,11 +74,22 @@ GATEIO_API_KEY=<paste Gate.io API Key here>
 GATEIO_API_SECRET=<paste Gate.io Secret Key here>
 ```
 
+When the wizard pauses for Coinbase credentials, make the local fields explicit:
+
+```bash
+COINBASE_API_KEY=<paste Coinbase API Key name here>
+COINBASE_API_SECRET=<paste Coinbase API Secret here>
+```
+
 Do not ask the user to paste key values into chat. Do not add old withdrawal-disabled wording to the MEXC or Gate.io setup checklist; withdrawal setup is a separate explicit opt-in flow.
 
-If the user chooses both MEXC and Gate.io, show the full setup instructions for both exchanges before asking the user to confirm the checklist. Do not summarize them as a short generic checklist.
+If the user chooses multiple exchanges, show the full setup instructions for each selected exchange before asking the user to confirm the checklist. Do not summarize them as a short generic checklist.
 
 For Gate.io, explicitly say that the API key is created in API Key Management. Mention withdrawal only as a separate high-risk opt-in capability that should use a dedicated withdrawal key if the user explicitly wants withdrawal automation.
+
+For Coinbase, explicitly say that the API key is created in Coinbase Developer Platform / Advanced Trade API key management, scoped to one portfolio, and should have View + Trade only. Transfer permission is not part of normal trading setup.
+
+Coinbase VARA note: `VARA/USDC` and `VARA/USD` are useful Coinbase market examples. `VARA/USDT` was not observed during testing; always run `check-market` before adding a Coinbase pair to live risk limits.
 
 ## Safety
 

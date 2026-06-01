@@ -4,7 +4,7 @@ Use this skill only when the user explicitly asks to cancel a specific exchange 
 
 ## Required Input
 
-- `provider`: mexc or gateio
+- `provider`: mexc, gateio, or coinbase
 - `symbol`: market symbol, for example VARA/USDT
 - `order_id`: exact exchange order id
 

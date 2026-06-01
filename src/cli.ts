@@ -20,12 +20,15 @@ import { watchOrders } from "./commands/watch.js";
 import { withdrawAsset, withdrawalCheck, withdrawalGuide } from "./commands/withdrawal.js";
 import type { CexProvider, ExecutionMode, TradeSide } from "./types.js";
 
+const ACTIVE_CEX_PROVIDER_HELP = "mexc | gateio | coinbase";
+const WITHDRAWAL_PROVIDER_HELP = "mexc | gateio";
+
 const program = new Command();
 
 program
   .name("vara-agent")
   .description("Local spot trading execution CLI")
-  .version("0.1.3");
+  .version("0.1.4");
 
 registerOnboardingCommand(program);
 
@@ -73,7 +76,7 @@ program
 
 program
   .command("check-market")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .action(async (options) => {
     try {
@@ -86,7 +89,7 @@ program
 
 program
   .command("balance")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .action(async (options) => {
     try {
       await balance(options.provider as CexProvider);
@@ -98,7 +101,7 @@ program
 
 program
   .command("ticker")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .action(async (options) => {
     try {
@@ -111,7 +114,7 @@ program
 
 program
   .command("orderbook")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .option("--limit <limit>", "number of price levels to return", "10")
   .action(async (options) => {
@@ -125,7 +128,7 @@ program
 
 program
   .command("orders")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .option("--symbols <symbols>", "comma-separated market symbols, e.g. VARA/USDT,USDC/USDT")
   .option("--limit <limit>", "maximum orders per symbol", "50")
   .action(async (options) => {
@@ -139,7 +142,7 @@ program
 
 program
   .command("open-orders")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .option("--symbols <symbols>", "comma-separated market symbols, e.g. VARA/USDT,USDC/USDT")
   .option("--limit <limit>", "maximum open orders per symbol", "50")
   .action(async (options) => {
@@ -154,7 +157,7 @@ program
 program
   .command("watch")
   .description("Poll exchange orders and print order change events as JSON lines")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .option("--orders", "Watch order changes")
   .option("--symbols <symbols>", "comma-separated market symbols, e.g. VARA/USDT,USDC/USDT")
   .option("--interval <interval>", "poll interval, e.g. 30s, 5m, 1h", "5m")
@@ -186,7 +189,7 @@ program
 
 program
   .command("cancel-order")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT")
   .requiredOption("--order-id <id>", "exchange order id")
   .requiredOption("--confirm", "Confirm cancelling this exact order id")
@@ -206,7 +209,7 @@ program
 
 program
   .command("withdrawal-guide")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", WITHDRAWAL_PROVIDER_HELP)
   .option("--asset <asset>", "asset to withdraw, e.g. USDT or VARA")
   .option("--network <network>", "withdrawal network, e.g. TRC20, ERC20, VARA")
   .option("--amount <amount>", "amount to withdraw")
@@ -228,7 +231,7 @@ program
 
 program
   .command("withdrawal-check")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", WITHDRAWAL_PROVIDER_HELP)
   .requiredOption("--asset <asset>", "asset to withdraw, e.g. USDT or VARA")
   .requiredOption("--amount <amount>", "amount to withdraw")
   .requiredOption("--address <address>", "destination address")
@@ -254,7 +257,7 @@ program
 
 program
   .command("withdraw")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", WITHDRAWAL_PROVIDER_HELP)
   .requiredOption("--asset <asset>", "asset to withdraw, e.g. USDT or VARA")
   .requiredOption("--amount <amount>", "amount to withdraw")
   .requiredOption("--address <address>", "destination address")
@@ -284,7 +287,7 @@ program
 
 program
   .command("buy")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .requiredOption("--quote-amount <amount>", "amount of quote currency to spend")
   .option("--mode <mode>", "dry-run or live", "dry-run")
@@ -304,7 +307,7 @@ program
 
 program
   .command("limit-buy")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .requiredOption("--quote-amount <amount>", "amount of quote currency to spend")
   .requiredOption("--price <price>", "limit price in quote currency")
@@ -326,7 +329,7 @@ program
 
 program
   .command("sell")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .requiredOption("--base-amount <amount>", "amount of base asset to sell")
   .option("--mode <mode>", "dry-run or live", "dry-run")
@@ -346,7 +349,7 @@ program
 
 program
   .command("limit-sell")
-  .requiredOption("--provider <provider>", "mexc | gateio")
+  .requiredOption("--provider <provider>", ACTIVE_CEX_PROVIDER_HELP)
   .requiredOption("--symbol <symbol>", "market symbol, e.g. VARA/USDT or USDC/USDT")
   .requiredOption("--base-amount <amount>", "amount of base asset to sell")
   .requiredOption("--price <price>", "limit price in quote currency")

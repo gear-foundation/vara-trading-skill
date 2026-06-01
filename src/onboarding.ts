@@ -41,7 +41,7 @@ export type ExolixExecutionMode =
   | "wallet_confirmation"
   | "automated_wallet";
 
-export type ActiveCexIntegration = "mexc" | "gateio";
+export type ActiveCexIntegration = "mexc" | "gateio" | "coinbase";
 
 export type RiskLimits = {
   maxTradeSizeUsd: number;
@@ -208,7 +208,7 @@ export async function chooseIntegration(integration: string): Promise<Onboarding
   }
 
   if (state.mode === "cex_exchange" && !isCexIntegration(integration)) {
-    throw new Error('CEX integration must be "mexc", "gateio", or "both"');
+    throw new Error('CEX integration must be "mexc", "gateio", "coinbase", "both", "all", or a comma-separated list');
   }
 
   if (state.mode === "instant_swap" && integration !== "exolix") {
@@ -619,7 +619,7 @@ function renderWelcome(state: OnboardingState): string {
   return [
     "Step 0 - Welcome / Risk Warning",
     "",
-    "This agent can analyze spot markets and execute CEX trades on MEXC and Gate.io after setup.",
+    "This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.",
     "",
     "Crypto trading is risky. Start with dry-run or small amounts.",
     "",
@@ -634,7 +634,7 @@ function renderChooseMode(state: OnboardingState): string {
   return [
     "Future Step - Choose Mode",
     "",
-    "Active first release onboarding uses CEX trading on MEXC and Gate.io.",
+    "Active onboarding uses CEX trading on MEXC, Gate.io, and Coinbase.",
     "Other modes remain planned for later and are kept in code as future integrations.",
     "",
     "Current active mode:",
@@ -651,12 +651,18 @@ function renderChooseIntegration(state: OnboardingState): string {
       "",
       "1. MEXC",
       "2. Gate.io",
-      "3. Both MEXC and Gate.io",
+      "3. Coinbase",
+      "4. Custom selection - enter exchange IDs separated by commas, e.g. mexc,coinbase",
+      "5. All active exchanges",
       "",
       "Choose:",
       "vara-agent onboarding choose-integration --integration mexc",
       "vara-agent onboarding choose-integration --integration gateio",
-      "vara-agent onboarding choose-integration --integration both",
+      "vara-agent onboarding choose-integration --integration coinbase",
+      "# Custom examples:",
+      "vara-agent onboarding choose-integration --integration mexc,coinbase",
+      "vara-agent onboarding choose-integration --integration gateio,coinbase",
+      "vara-agent onboarding choose-integration --integration all",
     ].join("\n");
   }
 
@@ -792,6 +798,34 @@ export function getCexSetupInstructionLines(integration?: string): string[] {
     ];
   }
 
+  if (integration === "coinbase") {
+    return [
+      "To connect your Coinbase account:",
+      "",
+      "1. Log in to Coinbase and open Coinbase Developer Platform / Advanced Trade API key management.",
+      "2. Create a new API key specifically for this agent.",
+      "3. Scope the key to the portfolio this agent should trade from.",
+      "4. In the API key permission settings, enable only:",
+      "   - View",
+      "   - Trade",
+      "5. Do not enable Transfer permissions for normal trading setup.",
+      "6. IP whitelist is optional. Enable it only if you have a stable IP address.",
+      "7. After the key is created, copy the API Key name and API Secret shown by Coinbase.",
+      "8. Open ~/.vara-trading-agent/.env and fill these exact lines:",
+      "   COINBASE_API_KEY=<paste Coinbase API Key name here>",
+      "   COINBASE_API_SECRET=<paste Coinbase API Secret here>",
+      "   Secret may be shown only once. Do not paste either value into chat.",
+      "9. Coinbase withdrawal/transfer automation is not part of normal trading setup.",
+      "",
+      "Safety checklist:",
+      "[ ] I created a separate Coinbase API key for this agent",
+      "[ ] View and Trade permissions are enabled",
+      "[ ] Transfer permission is disabled for this trading key",
+      "[ ] IP whitelist is configured or intentionally skipped",
+      "[ ] I understand that trading is risky",
+    ];
+  }
+
   return [
     "To connect your exchange account:",
     "",
@@ -887,12 +921,12 @@ function renderConfigureRiskLimits(_state: OnboardingState): string {
     "",
     "Minimum risk settings:",
     "- Max trade size",
-    "- Allowed assets: comma-separated asset tickers, e.g. VARA,USDT,USDC",
-    "- Allowed pairs: comma-separated market symbols, e.g. VARA/USDT,USDC/USDT,BTC/USDT",
+    "- Allowed assets: comma-separated asset tickers, e.g. VARA,USDT,USDC,USD",
+    "- Allowed pairs: comma-separated market symbols, e.g. VARA/USDT,USDC/USDT,VARA/USD",
     "- Max slippage",
     "",
     "Example:",
-    "vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets VARA,USDT,USDC --allowed-pairs VARA/USDT,USDC/USDT --max-slippage-percent 1",
+    "vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets VARA,USDT,USDC,USD --allowed-pairs VARA/USDT,USDC/USDT,VARA/USD --max-slippage-percent 1",
   ].join("\n");
 }
 
@@ -1111,13 +1145,17 @@ function parseActiveCexIntegrations(value: string): ActiveCexIntegration[] {
     return ["mexc", "gateio"];
   }
 
+  if (normalized === "all") {
+    return ["mexc", "gateio", "coinbase"];
+  }
+
   const integrations = normalized
     .split(",")
     .map((item) => normalizeActiveCexIntegration(item.trim()))
     .filter((item): item is ActiveCexIntegration => Boolean(item));
 
   if (integrations.length === 0) {
-    throw new Error('CEX integration must be "mexc", "gateio", or "both"');
+    throw new Error('CEX integration must be "mexc", "gateio", "coinbase", "both", "all", or a comma-separated list');
   }
 
   return uniqueActiveCexIntegrations(integrations);
@@ -1144,6 +1182,10 @@ function normalizeActiveCexIntegration(value: string): ActiveCexIntegration | un
     return "gateio";
   }
 
+  if (value === "coinbase" || value === "coinbaseadvanced" || value === "coinbase-advanced") {
+    return "coinbase";
+  }
+
   return undefined;
 }
 
@@ -1167,6 +1209,8 @@ function formatCexIntegration(integration: string): string {
       return "MEXC";
     case "gateio":
       return "Gate.io";
+    case "coinbase":
+      return "Coinbase";
     default:
       return integration;
   }
@@ -1180,7 +1224,11 @@ export function credentialEnvSnippetLines(integrations: readonly ActiveCexIntegr
   return integrations.flatMap((integration) => {
     const prefix = cexEnvPrefix(integration);
     const label = formatCexIntegration(integration);
-    const apiKeyLabel = integration === "mexc" ? `${label} API Key / Access Key` : `${label} API Key`;
+    const apiKeyLabel = integration === "mexc"
+      ? `${label} API Key / Access Key`
+      : integration === "coinbase"
+        ? `${label} API Key name`
+        : `${label} API Key`;
 
     return [
       `${prefix}_API_KEY=<paste ${apiKeyLabel} here>`,

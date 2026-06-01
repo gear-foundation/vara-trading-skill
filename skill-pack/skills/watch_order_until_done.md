@@ -6,7 +6,7 @@ This is a read-only polling workflow. It does not place, cancel, or modify order
 
 ## Required Input
 
-- `provider`: `mexc` or `gateio`
+- `provider`: `mexc`, `gateio`, or `coinbase`
 - `symbol`: market symbol, for example `VARA/USDT`
 - `order_id`: exchange order id returned by the order command
 - `interval`: polling interval, for example `30s`, `5m`, or `1h`

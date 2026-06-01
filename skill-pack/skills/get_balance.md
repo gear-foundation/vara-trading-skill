@@ -10,7 +10,7 @@ vara-agent balance --provider "{{provider}}"
 
 ## Required Input
 
-- `provider`: mexc or gateio
+- `provider`: mexc, gateio, or coinbase
 
 ## Output
 

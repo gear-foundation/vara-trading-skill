@@ -1,10 +1,10 @@
 ---
 name: vara-trading-skill
-description: "Use when an agent needs to set up or operate the local vara-agent CLI for CEX spot trading: onboarding, market checks, balances, tickers, order books, explicit dry-run/live spot orders, order history, order watching, cancellations, and explicitly confirmed withdrawals. Active first release supports MEXC and Gate.io. Do not use for investment advice, autonomous trading, or inferred trades."
+description: "Use when an agent needs to set up or operate the local vara-agent CLI for CEX spot trading: onboarding, market checks, balances, tickers, order books, explicit dry-run/live spot orders, order history, order watching, cancellations, and explicitly confirmed withdrawals. Active trading supports MEXC, Gate.io, and Coinbase. Do not use for investment advice, autonomous trading, or inferred trades."
 license: MIT
 metadata:
   author: gear-foundation
-  version: "0.1.3"
+  version: "0.1.4"
 ---
 
 # Local Spot Trading Skill
@@ -31,8 +31,8 @@ If `vara-agent` is missing, stop and ask the user for permission to install it. 
 
 ## Supported Integration Types
 
-- Active CEX trading: MEXC, Gate.io
-- Future CEX trading: Coinbase, Crypto.com
+- Active CEX trading: MEXC, Gate.io, Coinbase
+- Future CEX trading: Crypto.com
 - Instant swap: Exolix, planned
 - Fiat on-ramp: Banxa, planned
 - Vara wallet: planned
@@ -44,12 +44,14 @@ If `vara-agent` is missing, stop and ask the user for permission to install it. 
 - Never display API keys or API secrets.
 - Before any live trading setup, run the onboarding wizard.
 - The user must pass steps: Welcome, Choose Exchange, Setup Instructions, Connect Credentials, Risk Limits, Validation, Dry-run, Final Confirmation, Ready.
-- The user must explicitly choose MEXC, Gate.io, or both before live trading.
+- The user must explicitly choose MEXC, Gate.io, Coinbase, a custom comma-separated selection, or all active exchanges before live trading.
+- When showing Custom selection, explain that it expects comma-separated exchange IDs, for example `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`.
 - API credentials must be stored locally in `~/.vara-trading-agent/.env`.
 - When reporting setup files to the user, show full paths such as `~/.vara-trading-agent/.env` and `~/.vara-trading-agent/onboarding.json`.
 - If mentioning file mode `600`, explain it as owner-only read/write permissions.
 - Trading API keys must have read + trade permissions only.
 - API withdrawals are available only as explicit opt-in high-risk actions.
+- Withdrawal commands currently support MEXC and Gate.io. Coinbase is active for trading/read-only order workflows, not withdrawal automation.
 - Live API withdrawals require dedicated withdrawal API keys, local allowlists, per-asset limits, `--mode live`, `--address-confirmed`, and `--confirm-withdrawal`.
 - Dry-run mode must be preferred by default.
 - Live trading requires explicit user instruction.
@@ -101,7 +103,7 @@ The agent should keep `vara-agent onboarding interactive` running, show the user
 When the wizard is at `Step 0 - Welcome / Risk Warning`, show the full warning text before asking the user to continue:
 
 ```text
-This agent can analyze spot markets and execute CEX trades on MEXC and Gate.io after setup.
+This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.
 
 Crypto trading is risky. Start with dry-run or small amounts.
 ```
@@ -120,13 +122,19 @@ vara-agent onboarding
 vara-agent onboarding understand
 vara-agent onboarding choose-integration --integration mexc
 vara-agent onboarding choose-integration --integration gateio
-vara-agent onboarding choose-integration --integration both
+vara-agent onboarding choose-integration --integration coinbase
+vara-agent onboarding choose-integration --integration mexc,coinbase
+vara-agent onboarding choose-integration --integration gateio,coinbase
+vara-agent onboarding choose-integration --integration all
 vara-agent onboarding status
 vara-agent routes --side buy --asset VARA --quote USDT --amount 20
 vara-agent check-market --provider mexc --symbol VARA/USDT
 vara-agent check-market --provider mexc --symbol USDC/USDT
+vara-agent check-market --provider coinbase --symbol VARA/USD
 vara-agent balance --provider mexc
+vara-agent balance --provider coinbase
 vara-agent ticker --provider mexc --symbol VARA/USDT
+vara-agent ticker --provider coinbase --symbol VARA/USD
 vara-agent orderbook --provider mexc --symbol VARA/USDT --limit 10
 vara-agent open-orders --provider mexc
 vara-agent orders --provider mexc
@@ -174,7 +182,7 @@ the agent must not call buy commands.
 Before asking for any API key setup, use the wizard:
 
 1. Welcome / Risk Warning
-2. Choose Exchange: MEXC, Gate.io, or both
+2. Choose Exchange: MEXC, Gate.io, Coinbase, custom comma-separated selection, or all active exchanges
 3. Show exchange-specific setup instructions
 4. Connect credentials
 5. Configure risk limits
@@ -187,9 +195,11 @@ Supported active first release exchanges:
 
 - MEXC
 - Gate.io
-- Both MEXC and Gate.io
+- Coinbase
+- Any comma-separated exchange combination, for example `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`
+- All active exchanges
 
-Paper Trading, Exolix, Banxa, Wallet / DEX, Coinbase, and Crypto.com are kept as future plans.
+Paper Trading, Exolix, Banxa, Wallet / DEX, and Crypto.com are kept as future plans.
 
 For CEX trading, explain that the user must:
 
@@ -241,13 +251,34 @@ MEXC_API_SECRET=<paste MEXC Secret Key here>
 
 - Secret Key may be shown only once; never paste it into chat.
 
-When pausing for the user to finish exchange setup, show the selected exchange field names such as `MEXC_API_KEY`, `MEXC_API_SECRET`, `GATEIO_API_KEY`, and `GATEIO_API_SECRET`. Do not ask the user to paste key values into chat. Do not add old withdrawal-disabled wording to the MEXC or Gate.io setup checklist; withdrawal setup is a separate explicit opt-in flow.
+Coinbase-specific setup:
 
-If the user chooses both MEXC and Gate.io, show the full MEXC setup block and the full Gate.io setup block before asking the user to confirm the checklist. Do not replace the exchange-specific instructions with a short generic checklist.
+- Open Coinbase Developer Platform / Advanced Trade API key management.
+- Create a dedicated API key for this agent.
+- Scope the key to the portfolio this agent should trade from.
+- Enable View.
+- Enable Trade.
+- Do not enable Transfer permissions for normal trading setup.
+- IP whitelist is optional.
+- Copy the API Key name and API Secret shown by Coinbase.
+- Open `~/.vara-trading-agent/.env` and fill these exact lines:
+
+```bash
+COINBASE_API_KEY=<paste Coinbase API Key name here>
+COINBASE_API_SECRET=<paste Coinbase API Secret here>
+```
+
+- Secret may be shown only once; never paste it into chat.
+- Coinbase withdrawal/transfer automation is not part of normal trading setup.
+- Coinbase VARA note: `VARA/USDC` and `VARA/USD` are useful Coinbase market examples. `VARA/USDT` was not observed during testing; always run `check-market` before adding a Coinbase pair to live risk limits.
+
+When pausing for the user to finish exchange setup, show the selected exchange field names such as `MEXC_API_KEY`, `MEXC_API_SECRET`, `GATEIO_API_KEY`, `GATEIO_API_SECRET`, `COINBASE_API_KEY`, and `COINBASE_API_SECRET`. Do not ask the user to paste key values into chat. Do not add old withdrawal-disabled wording to the MEXC or Gate.io setup checklist; withdrawal setup is a separate explicit opt-in flow.
+
+If the user chooses multiple exchanges, show each full exchange-specific setup block before asking the user to confirm the checklist. Do not replace the exchange-specific instructions with a short generic checklist.
 
 Recommend IP whitelist when a fixed IP is available, trading limits, a separate subaccount, and keeping only funds the user is willing to trade.
 
-Risk limits must list every live-tradable pair explicitly, for example `VARA/USDT,USDC/USDT`. The agent must not place a live order for a pair outside the configured allowed pairs.
+Risk limits must list every live-tradable pair explicitly, for example `VARA/USDT,USDC/USDT` on MEXC/Gate.io or `VARA/USDC,VARA/USD` on Coinbase. The agent must not place a live order for a pair outside the configured allowed pairs.
 
 Order management commands:
 

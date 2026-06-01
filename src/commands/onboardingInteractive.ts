@@ -135,7 +135,7 @@ async function runChooseModeStep(rl: ReturnType<typeof createInterface>): Promis
   printChooseMode();
 
   const mode = await choose(rl, "Choose trading mode", [
-    { label: "Exchange Trading - MEXC / Gate.io", value: "cex_exchange" },
+    { label: "Exchange Trading - MEXC / Gate.io / Coinbase", value: "cex_exchange" },
     { label: "Paper Trading - planned for later", value: "paper_trading" },
     { label: "Instant Swap Provider - planned for later", value: "instant_swap" },
     { label: "Wallet / DEX Trading - planned for later", value: "wallet_dex" },
@@ -194,7 +194,9 @@ async function runCexFlow(rl: ReturnType<typeof createInterface>): Promise<void>
   const integration = await choose(rl, "Choose exchange", [
     { label: "MEXC", value: "mexc" },
     { label: "Gate.io", value: "gateio" },
-    { label: "Both MEXC and Gate.io", value: "both" },
+    { label: "Coinbase", value: "coinbase" },
+    { label: "Custom selection - enter IDs like mexc,coinbase", value: "custom" },
+    { label: "All active exchanges", value: "all" },
     { label: "Cancel", value: "cancel" },
   ]);
 
@@ -202,7 +204,15 @@ async function runCexFlow(rl: ReturnType<typeof createInterface>): Promise<void>
     throw new OnboardingCancelled();
   }
 
-  await chooseIntegration(integration);
+  const selectedIntegration = integration === "custom"
+    ? await askText(
+      rl,
+      "Enter exchanges, comma-separated, e.g. mexc,coinbase or gateio,coinbase",
+      "mexc,gateio",
+    )
+    : integration;
+
+  await chooseIntegration(selectedIntegration);
   await runCexAfterIntegration(rl);
 }
 
@@ -320,14 +330,20 @@ async function runExolixParams(rl: ReturnType<typeof createInterface>): Promise<
 async function configureRisk(rl: ReturnType<typeof createInterface>): Promise<void> {
   console.log("");
   printRiskStep();
+  const selectedIntegrations = getSelectedCexIntegrations(readOnboardingState());
+  const includesCoinbase = selectedIntegrations.includes("coinbase");
+  const defaultAllowedAssets = includesCoinbase ? "VARA,USDT,USDC,USD" : "VARA,USDT,USDC";
+  const defaultAllowedPairs = includesCoinbase
+    ? "VARA/USDT,USDC/USDT,VARA/USD"
+    : "VARA/USDT,USDC/USDT";
 
   const riskLimits: RiskLimits = {
     maxTradeSizeUsd: await askNumber(rl, "Max trade size USD", 50),
     allowedAssets: csv(
-      await askText(rl, "Allowed assets, comma-separated tickers", "VARA,USDT,USDC"),
+      await askText(rl, "Allowed assets, comma-separated tickers", defaultAllowedAssets),
     ),
     allowedPairs: csv(
-      await askText(rl, "Allowed pairs, comma-separated market symbols", "VARA/USDT,USDC/USDT"),
+      await askText(rl, "Allowed pairs, comma-separated market symbols", defaultAllowedPairs),
     ),
     maxSlippagePercent: await askNumber(rl, "Max slippage percent", 1),
   };
@@ -391,7 +407,7 @@ async function finalConfirm(rl: ReturnType<typeof createInterface>): Promise<voi
 function printWelcome(): void {
   console.log("Step 0 - Welcome / Risk Warning");
   console.log("");
-  console.log("This agent can analyze spot markets and execute CEX trades on MEXC and Gate.io after setup.");
+  console.log("This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.");
   console.log("");
   console.log("Crypto trading is risky. Start with dry-run or small amounts.");
 }
@@ -399,7 +415,7 @@ function printWelcome(): void {
 function printChooseMode(): void {
   console.log("Future Step - Choose Mode");
   console.log("");
-  console.log("Active first release onboarding uses CEX trading on MEXC and Gate.io.");
+  console.log("Active onboarding uses CEX trading on MEXC, Gate.io, and Coinbase.");
   console.log("Other modes remain planned for later and are kept in code as future integrations.");
   console.log("");
 }
@@ -492,8 +508,8 @@ function printRiskStep(): void {
   console.log("Step 4 - Configure Risk Limits");
   console.log("");
   console.log("This step is required before the agent can be ready.");
-  console.log("Allowed assets format: VARA,USDT,USDC");
-  console.log("Allowed pairs format: VARA/USDT,USDC/USDT,BTC/USDT");
+  console.log("Allowed assets format: VARA,USDT,USDC,USD");
+  console.log("Allowed pairs format: VARA/USDT,USDC/USDT,VARA/USD");
   console.log("");
 }
 

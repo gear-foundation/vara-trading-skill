@@ -26,7 +26,7 @@ vara-agent watch --orders --provider "{{provider}}" --symbols "{{symbols}}" --in
 
 ## Required Input
 
-- provider: `mexc` or `gateio`
+- provider: `mexc`, `gateio`, or `coinbase`
 - symbols: comma-separated market symbols, for example `VARA/USDT,USDC/USDT`
 - interval: polling interval, for example `30s`, `5m`, or `1h`
 - limit: recent order count per symbol, for example `50`

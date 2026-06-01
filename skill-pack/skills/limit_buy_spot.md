@@ -4,7 +4,7 @@ Use this skill only when the user explicitly asks to place or simulate a limit b
 
 ## Required Input
 
-- `provider`: mexc or gateio
+- `provider`: mexc, gateio, or coinbase
 - `symbol`: for example VARA/USDT, USDC/USDT, BTC/USDT
 - `quote_amount`: amount of quote currency to spend
 - `price`: limit price in quote currency

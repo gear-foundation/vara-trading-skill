@@ -43,8 +43,10 @@ export function getMaxOrderUsd(): string {
 }
 
 export function getAllowedExchanges(): string[] {
-  const exchanges = getCsvEnv("VARA_AGENT_ALLOWED_EXCHANGES");
-  const activeExchanges = ["mexc", "gateio"];
+  const exchanges = getCsvEnv("VARA_AGENT_ALLOWED_EXCHANGES").map((exchange) =>
+    exchange.toLowerCase(),
+  );
+  const activeExchanges = ["mexc", "gateio", "coinbase"];
 
   if (getEnv("VARA_AGENT_ENABLE_FUTURE_PROVIDERS") === "true") {
     return exchanges.length > 0 ? exchanges : activeExchanges;

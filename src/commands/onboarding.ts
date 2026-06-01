@@ -78,7 +78,7 @@ export function registerOnboardingCommand(program: Command): void {
   onboarding
     .command("choose-integration")
     .description("Choose provider or exchange for the selected mode")
-    .requiredOption("--integration <integration>", "mexc | gateio | both")
+    .requiredOption("--integration <integration>", "mexc | gateio | coinbase | all | comma-separated list")
     .action((options) => {
       handle(onboarding, "onboarding_choose_integration", () =>
         chooseIntegration(options.integration),

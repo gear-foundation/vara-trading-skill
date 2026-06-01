@@ -10,9 +10,11 @@ vara-agent orderbook --provider "{{provider}}" --symbol "{{symbol}}" --limit "{{
 
 ## Required Input
 
-- `provider`: mexc or gateio
-- `symbol`: for example VARA/USDT or USDC/USDT
+- `provider`: mexc, gateio, or coinbase
+- `symbol`: for example VARA/USDT, USDC/USDT, VARA/USDC on Coinbase, or VARA/USD on Coinbase
 - `limit`: number of price levels, usually 5, 10, or 20
+
+Coinbase VARA note: use `VARA/USDC` or `VARA/USD` for Coinbase VARA order book checks. `VARA/USDT` was not observed during testing.
 
 ## Output
 

@@ -170,7 +170,7 @@ export async function withdrawAsset(input: WithdrawalInput): Promise<void> {
 
 function assertActiveProvider(provider: CexProvider): void {
   if (provider !== "mexc" && provider !== "gateio") {
-    throw new Error("Withdrawal commands support only active first release exchanges: mexc and gateio");
+    throw new Error("Withdrawal commands currently support only mexc and gateio. Coinbase is active for CEX trading, not withdrawal automation.");
   }
 }
 

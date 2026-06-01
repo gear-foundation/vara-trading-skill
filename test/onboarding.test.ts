@@ -10,6 +10,8 @@ delete process.env.MEXC_API_KEY;
 delete process.env.MEXC_API_SECRET;
 delete process.env.GATEIO_API_KEY;
 delete process.env.GATEIO_API_SECRET;
+delete process.env.COINBASE_API_KEY;
+delete process.env.COINBASE_API_SECRET;
 
 const onboarding = await import("../src/onboarding.ts");
 
@@ -24,6 +26,38 @@ test("chooseIntegration both stores both active CEX integrations", async () => {
   assert.deepEqual(onboarding.getSelectedCexIntegrations(state), ["mexc", "gateio"]);
 });
 
+test("chooseIntegration all stores all active CEX integrations", async () => {
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+
+  const state = await onboarding.chooseIntegration("all");
+
+  assert.equal(state.integration, "mexc,gateio,coinbase");
+  assert.deepEqual(state.integrations, ["mexc", "gateio", "coinbase"]);
+  assert.deepEqual(onboarding.getSelectedCexIntegrations(state), ["mexc", "gateio", "coinbase"]);
+});
+
+test("chooseIntegration accepts custom CEX integration combinations", async () => {
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+
+  const state = await onboarding.chooseIntegration("mexc,coinbase");
+
+  assert.equal(state.integration, "mexc,coinbase");
+  assert.deepEqual(state.integrations, ["mexc", "coinbase"]);
+  assert.deepEqual(onboarding.getSelectedCexIntegrations(state), ["mexc", "coinbase"]);
+});
+
+test("choose exchange screen explains custom selection format", async () => {
+  await onboarding.resetOnboarding();
+  const state = await onboarding.acceptRiskWarning();
+  const output = onboarding.renderCurrentOnboardingStep(state);
+
+  assert.match(output, /Custom selection - enter exchange IDs separated by commas/);
+  assert.match(output, /mexc,coinbase/);
+  assert.match(output, /gateio,coinbase/);
+});
+
 test("both exchange instructions include exchange-specific setup and credential fields", async () => {
   const state = await onboarding.chooseIntegration("both");
   const output = onboarding.renderCurrentOnboardingStep(state);
@@ -32,6 +66,18 @@ test("both exchange instructions include exchange-specific setup and credential 
   assert.match(output, /MEXC_API_KEY=<paste API Key \/ Access Key here>/);
   assert.match(output, /To connect your Gate\.io account/);
   assert.match(output, /GATEIO_API_KEY=<paste Gate\.io API Key here>/);
+  assert.doesNotMatch(output, /npm run dev --/);
+});
+
+test("Coinbase instructions include Coinbase-specific setup and credential fields", async () => {
+  const state = await onboarding.chooseIntegration("coinbase");
+  const output = onboarding.renderCurrentOnboardingStep(state);
+
+  assert.match(output, /To connect your Coinbase account/);
+  assert.match(output, /Coinbase Developer Platform \/ Advanced Trade API key management/);
+  assert.match(output, /COINBASE_API_KEY=<paste Coinbase API Key name here>/);
+  assert.match(output, /COINBASE_API_SECRET=<paste Coinbase API Secret here>/);
+  assert.match(output, /Transfer permission is disabled for this trading key/);
   assert.doesNotMatch(output, /npm run dev --/);
 });
 

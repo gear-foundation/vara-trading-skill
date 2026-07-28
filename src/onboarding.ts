@@ -5,8 +5,19 @@ import path from "node:path";
 import { Decimal } from "decimal.js";
 
 import { getEnv } from "./config.js";
+import {
+  VaraWalletDexAdapter,
+  type DexQuoteInput,
+} from "./dex/varaWalletAdapter.js";
+import {
+  RIVRDEX_MAINNET_FACTORY,
+  RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA,
+  RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA,
+  RIVRDEX_MAINNET_WVARA,
+} from "./dex/rivrdexDeployments.js";
 import { CcxtAdapter } from "./exchanges/ccxtAdapter.js";
 import { createExchange } from "./exchanges/exchangeFactory.js";
+import type { DexNetwork } from "./types.js";
 
 export type TradingMode =
   | "paper_trading"
@@ -74,6 +85,13 @@ export type ExolixSetup = {
   apiKeyConfigured?: boolean;
 };
 
+export type DexSetup = {
+  integration: "rivrdex";
+  network: DexNetwork;
+  factory: string;
+  account: string;
+};
+
 export type OnboardingState = {
   step: OnboardingStep;
   status: AgentStatus;
@@ -85,6 +103,7 @@ export type OnboardingState = {
   credentialsConfigured?: boolean;
   paperTrading?: PaperTradingParams;
   exolixSetup?: ExolixSetup;
+  dexSetup?: DexSetup;
   riskLimits?: RiskLimits;
   validation?: {
     ok: boolean;
@@ -109,6 +128,23 @@ export type CexValidationAdapter = {
 export type CexValidationAdapterFactory = (
   integration: ActiveCexIntegration,
 ) => CexValidationAdapter;
+
+export type DexValidationAdapter = {
+  validateSetup(account: string): Promise<{
+    version: string;
+    account: string;
+    pairs: unknown;
+  }>;
+};
+
+export type DexValidationAdapterFactory = (setup: DexSetup) => DexValidationAdapter;
+
+export type DexDryRunAdapter = {
+  pool(token0: string, token1: string): Promise<unknown>;
+  quote(input: DexQuoteInput): Promise<unknown>;
+};
+
+export type DexDryRunAdapterFactory = (setup: DexSetup) => DexDryRunAdapter;
 
 const configDir = path.join(os.homedir(), ".vara-trading-agent");
 const onboardingPath = path.join(configDir, "onboarding.json");
@@ -157,10 +193,10 @@ export async function acceptRiskWarning(): Promise<OnboardingState> {
 
   return await updateOnboardingState({
     ...state,
-    mode: "cex_exchange",
+    mode: undefined,
     integration: undefined,
     integrations: undefined,
-    step: "choose_integration",
+    step: "choose_mode",
   });
 }
 
@@ -169,10 +205,6 @@ export async function chooseTradingMode(mode: string): Promise<OnboardingState> 
     throw new Error(
       'Trading mode must be "paper_trading", "cex_exchange", "instant_swap", or "wallet_dex"',
     );
-  }
-
-  if (mode === "wallet_dex") {
-    throw new Error("Wallet / DEX Trading is planned for later");
   }
 
   const state = readOnboardingState();
@@ -189,6 +221,7 @@ export async function chooseTradingMode(mode: string): Promise<OnboardingState> 
     credentialsConfigured: false,
     paperTrading: undefined,
     exolixSetup: undefined,
+    dexSetup: undefined,
     riskLimits: undefined,
     validation: undefined,
     dryRun: undefined,
@@ -197,10 +230,16 @@ export async function chooseTradingMode(mode: string): Promise<OnboardingState> 
 }
 
 export async function chooseIntegration(integration: string): Promise<OnboardingState> {
-  const state = readOnboardingState();
+  let state = readOnboardingState();
 
   if (!state.mode) {
-    throw new Error("Choose a trading mode before choosing an integration");
+    if (isCexIntegration(integration)) {
+      state = { ...state, mode: "cex_exchange" };
+    } else if (integration === "rivrdex") {
+      state = { ...state, mode: "wallet_dex" };
+    } else {
+      throw new Error("Choose a trading mode before choosing an integration");
+    }
   }
 
   if (state.mode === "paper_trading") {
@@ -213,6 +252,10 @@ export async function chooseIntegration(integration: string): Promise<Onboarding
 
   if (state.mode === "instant_swap" && integration !== "exolix") {
     throw new Error('Instant swap first release scope supports only "exolix"');
+  }
+
+  if (state.mode === "wallet_dex" && integration !== "rivrdex") {
+    throw new Error('Wallet / DEX mode currently supports only "rivrdex"');
   }
 
   if (state.mode === "cex_exchange") {
@@ -333,6 +376,22 @@ export async function configureExolixSetup(setup: ExolixSetup): Promise<Onboardi
   });
 }
 
+export async function configureDexSetup(setup: DexSetup): Promise<OnboardingState> {
+  const state = readOnboardingState();
+
+  if (state.mode !== "wallet_dex" || state.integration !== "rivrdex") {
+    throw new Error("Choose wallet_dex mode and rivrdex integration first");
+  }
+
+  const normalized = normalizeDexSetup(setup);
+
+  return await updateOnboardingState({
+    ...state,
+    dexSetup: normalized,
+    step: "configure_risk_limits",
+  });
+}
+
 export async function configureRiskLimits(riskLimits: RiskLimits): Promise<OnboardingState> {
   if (riskLimits.maxTradeSizeUsd <= 0) {
     throw new Error("Max trade size must be greater than 0");
@@ -340,6 +399,14 @@ export async function configureRiskLimits(riskLimits: RiskLimits): Promise<Onboa
 
   if (riskLimits.maxSlippagePercent < 0) {
     throw new Error("Max slippage percent cannot be negative");
+  }
+
+  if (riskLimits.maxSlippagePercent > 50) {
+    throw new Error("Max slippage percent cannot exceed the vara-wallet limit of 50%");
+  }
+
+  if (riskLimits.allowedAssets.length === 0 || riskLimits.allowedPairs.length === 0) {
+    throw new Error("At least one allowed asset and one allowed pair are required");
   }
 
   const state = readOnboardingState();
@@ -354,6 +421,7 @@ export async function configureRiskLimits(riskLimits: RiskLimits): Promise<Onboa
 
 export async function validateOnboardingSetup(
   adapterFactory: CexValidationAdapterFactory = createCexValidationAdapter,
+  dexAdapterFactory: DexValidationAdapterFactory = createDexValidationAdapter,
 ): Promise<OnboardingState> {
   const state = readOnboardingState();
   const notes: string[] = [];
@@ -423,6 +491,21 @@ export async function validateOnboardingSetup(
     notes.push("Manual Deposit Mode requires the user to verify coin, network, address, and memo/tag before sending funds.");
   }
 
+  if (state.mode === "wallet_dex") {
+    if (!state.dexSetup) {
+      throw new Error("Configure RivrDEX wallet, network, and factory before validation");
+    }
+
+    try {
+      const result = await dexAdapterFactory(state.dexSetup).validateSetup(state.dexSetup.account);
+      notes.push(`vara-wallet ${result.version} is installed and account ${result.account} is available locally.`);
+      notes.push(`RivrDEX factory is reachable on Vara ${state.dexSetup.network}.`);
+      notes.push("Live swaps remain blocked until a quote dry-run and final confirmation are complete.");
+    } catch (error) {
+      throw new Error(`RivrDEX validation failed: ${errorMessage(error)}`);
+    }
+  }
+
   if (state.mode === "paper_trading") {
     if (!state.paperTrading) {
       throw new Error("Configure paper trading parameters before validation");
@@ -443,28 +526,57 @@ export async function validateOnboardingSetup(
   });
 }
 
-export async function completeDryRun(): Promise<OnboardingState> {
+export async function completeDryRun(
+  dexAdapterFactory: DexDryRunAdapterFactory = createDexDryRunAdapter,
+): Promise<OnboardingState> {
   const state = readOnboardingState();
 
   if (!state.validation?.ok) {
     throw new Error("Validate setup before dry-run");
   }
 
-  const notes =
-    state.mode === "cex_exchange"
-      ? [
-          "Dry-run required: fetch balances, fetch market price, simulate order, and check min order size.",
-          "No real order was placed by onboarding.",
-        ]
-      : state.mode === "instant_swap"
-        ? [
-            "Dry-run required: fetch supported currencies, fetch quote, validate addresses, and show estimated output.",
-            "No funded swap was created by onboarding.",
-          ]
-        : [
-            "Virtual portfolio can be created and first simulated decision can run.",
-            "No real funds are used.",
-          ];
+  let notes: string[];
+
+  if (state.mode === "wallet_dex") {
+    if (!state.dexSetup || !state.riskLimits) {
+      throw new Error("Configure RivrDEX and risk limits before DEX dry-run");
+    }
+
+    const [tokenIn, tokenOut] = firstDexDryRunPair(state.riskLimits.allowedPairs);
+    const adapter = dexAdapterFactory(state.dexSetup);
+
+    try {
+      await adapter.pool(tokenIn, tokenOut);
+      await adapter.quote({
+        tokenIn,
+        tokenOut,
+        amount: "1",
+        units: "human",
+      });
+    } catch (error) {
+      throw new Error(`RivrDEX quote preflight failed: ${errorMessage(error)}`);
+    }
+
+    notes = [
+      `Read-only RivrDEX pool and quote preflight completed for 1 ${tokenIn} -> ${tokenOut}.`,
+      "No account was selected, no approval was sent, and no on-chain swap was submitted.",
+    ];
+  } else if (state.mode === "cex_exchange") {
+    notes = [
+      "Dry-run required: fetch balances, fetch market price, simulate order, and check min order size.",
+      "No real order was placed by onboarding.",
+    ];
+  } else if (state.mode === "instant_swap") {
+    notes = [
+      "Dry-run required: fetch supported currencies, fetch quote, validate addresses, and show estimated output.",
+      "No funded swap was created by onboarding.",
+    ];
+  } else {
+    notes = [
+      "Virtual portfolio can be created and first simulated decision can run.",
+      "No real funds are used.",
+    ];
+  }
 
   return await updateOnboardingState({
     ...state,
@@ -524,6 +636,130 @@ export function assertCexLiveTradingReady(
   if (estimatedTradeSizeUsd) {
     assertTradeSizeAllowedForLiveTrading(state, estimatedTradeSizeUsd);
   }
+}
+
+export function assertDexLiveTradingReady(input: {
+  integration: "rivrdex";
+  network: DexNetwork;
+  factory: string;
+  account: string;
+  tokenIn: string;
+  tokenOut: string;
+  estimatedTradeSizeUsd: string;
+  slippageBps: number;
+}): void {
+  const state = readOnboardingState();
+
+  if (state.mode !== "wallet_dex" || state.status !== "ready" || !state.dexSetup) {
+    throw new Error(
+      "Live DEX trading is blocked until wallet_dex onboarding is ready. Run: vara-agent onboarding interactive",
+    );
+  }
+
+  if (state.dexSetup.integration !== input.integration) {
+    throw new Error(`Live DEX trading is blocked for ${input.integration}`);
+  }
+
+  if (state.dexSetup.network !== input.network) {
+    throw new Error(
+      `Live DEX trading is blocked on ${input.network}. Onboarding network: ${state.dexSetup.network}`,
+    );
+  }
+
+  if (state.dexSetup.factory.toLowerCase() !== input.factory.toLowerCase()) {
+    throw new Error("Live DEX trading is blocked for a factory other than the one verified during onboarding");
+  }
+
+  if (state.dexSetup.account !== input.account) {
+    throw new Error(
+      `Live DEX trading is blocked for wallet account ${input.account}. Onboarding account: ${state.dexSetup.account}`,
+    );
+  }
+
+  assertSymbolAllowedForLiveTrading(state, `${input.tokenIn}/${input.tokenOut}`);
+  assertTradeSizeAllowedForLiveTrading(state, input.estimatedTradeSizeUsd);
+
+  const maxSlippageBps = new Decimal(state.riskLimits?.maxSlippagePercent ?? 0)
+    .mul(100)
+    .floor();
+
+  if (new Decimal(input.slippageBps).gt(maxSlippageBps)) {
+    throw new Error(
+      `Live DEX trading is blocked: slippage ${input.slippageBps} bps exceeds onboarding limit ${maxSlippageBps.toString()} bps`,
+    );
+  }
+}
+
+export function assertDexWrapReady(input: {
+  network: DexNetwork;
+  account: string;
+  wrappedToken: string;
+  wrappedTokenAddress: string;
+  estimatedValueUsd: string;
+}): void {
+  assertDexNativeExchangeReady(input, "wrapping");
+}
+
+export function assertDexUnwrapReady(input: {
+  network: DexNetwork;
+  account: string;
+  wrappedToken: string;
+  wrappedTokenAddress: string;
+  estimatedValueUsd: string;
+}): void {
+  assertDexNativeExchangeReady(input, "unwrapping");
+}
+
+function assertDexNativeExchangeReady(
+  input: {
+    network: DexNetwork;
+    account: string;
+    wrappedToken: string;
+    wrappedTokenAddress: string;
+    estimatedValueUsd: string;
+  },
+  operation: "wrapping" | "unwrapping",
+): void {
+  const state = readOnboardingState();
+
+  if (state.mode !== "wallet_dex" || state.status !== "ready" || !state.dexSetup) {
+    throw new Error(
+      `Live VARA ${operation} is blocked until wallet_dex onboarding is ready. Run: vara-agent onboarding interactive`,
+    );
+  }
+
+  if (state.dexSetup.integration !== "rivrdex") {
+    throw new Error(`Live VARA ${operation} is blocked outside the RivrDEX integration`);
+  }
+
+  if (state.dexSetup.network !== input.network) {
+    throw new Error(
+      `Live VARA ${operation} is blocked on ${input.network}. Onboarding network: ${state.dexSetup.network}`,
+    );
+  }
+
+  if (state.dexSetup.account !== input.account) {
+    throw new Error(
+      `Live VARA ${operation} is blocked for wallet account ${input.account}. Onboarding account: ${state.dexSetup.account}`,
+    );
+  }
+
+  if (
+    input.network !== "mainnet" ||
+    input.wrappedTokenAddress.toLowerCase() !== RIVRDEX_MAINNET_WVARA
+  ) {
+    throw new Error(`Live VARA ${operation} is blocked for an unverified wrapper program`);
+  }
+
+  const allowedAssets = state.riskLimits?.allowedAssets.map((asset) => asset.toUpperCase()) ?? [];
+
+  if (!allowedAssets.includes(input.wrappedToken.toUpperCase())) {
+    throw new Error(
+      `Live VARA ${operation} is blocked for ${input.wrappedToken}. Allowed assets: ${allowedAssets.join(", ")}`,
+    );
+  }
+
+  assertTradeSizeAllowedForLiveTrading(state, input.estimatedValueUsd);
 }
 
 export function cexCredentialStatus(integration: string): {
@@ -619,7 +855,7 @@ function renderWelcome(state: OnboardingState): string {
   return [
     "Step 0 - Welcome / Risk Warning",
     "",
-    "This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.",
+    "This agent can analyze and execute spot trades on supported CEXs and RivrDEX after setup.",
     "",
     "Crypto trading is risky. Start with dry-run or small amounts.",
     "",
@@ -632,13 +868,15 @@ function renderWelcome(state: OnboardingState): string {
 
 function renderChooseMode(state: OnboardingState): string {
   return [
-    "Future Step - Choose Mode",
+    "Step 1 - Choose Mode",
     "",
-    "Active onboarding uses CEX trading on MEXC, Gate.io, and Coinbase.",
-    "Other modes remain planned for later and are kept in code as future integrations.",
+    "Active live modes:",
+    "1. CEX exchange trading: MEXC, Gate.io, Coinbase",
+    "2. Wallet / DEX trading: RivrDEX on Vara Network",
     "",
-    "Current active mode:",
+    "Choose:",
     "vara-agent onboarding choose-mode --mode cex_exchange",
+    "vara-agent onboarding choose-mode --mode wallet_dex",
   ].join("\n");
 }
 
@@ -680,6 +918,18 @@ function renderChooseIntegration(state: OnboardingState): string {
     ].join("\n");
   }
 
+  if (state.mode === "wallet_dex") {
+    return [
+      "Step 2 - Choose DEX",
+      "",
+      "Active DEX integration:",
+      "1. RivrDEX on Vara Network",
+      "",
+      "Choose:",
+      "vara-agent onboarding choose-integration --integration rivrdex",
+    ].join("\n");
+  }
+
   return renderCurrentOnboardingStep({
     ...state,
     step: "configure_trade_params",
@@ -715,6 +965,27 @@ function renderModeInstructions(state: OnboardingState): string {
       "[ ] I provided a refund address",
       "[ ] I understand blockchain transfers are irreversible",
       "[ ] I am not using this to bypass KYC/AML or sanctions checks",
+      "",
+      "After you confirm every checkbox:",
+      "vara-agent onboarding checklist --confirm",
+    ].join("\n");
+  }
+
+  if (state.mode === "wallet_dex") {
+    return [
+      "Step 2 - Connect RivrDEX Wallet",
+      "",
+      "RivrDEX swaps settle on Vara Network and are signed by a local vara-wallet account.",
+      "The trading CLI never receives a seed, mnemonic, or wallet passphrase.",
+      "",
+      "Safety checklist:",
+      "[ ] vara-wallet >= 0.20.3 is installed",
+      "[ ] I created or imported a dedicated limited-balance wallet locally",
+      `[ ] I verified the RivrDEX factory address (known mainnet: ${RIVRDEX_MAINNET_FACTORY})`,
+      `[ ] I understand native VARA must be wrapped into WVARA (${RIVRDEX_MAINNET_WVARA}) before selling on RivrDEX`,
+      `[ ] I will keep at least ${RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA} native VARA before a mainnet swap and input + ${RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA} VARA before wrapping`,
+      "[ ] I understand swaps and token approvals are on-chain and irreversible",
+      "[ ] I will fetch a quote and inspect price impact before every live swap",
       "",
       "After you confirm every checkbox:",
       "vara-agent onboarding checklist --confirm",
@@ -905,6 +1176,22 @@ function renderConfigureTradeParams(state: OnboardingState): string {
     ].join("\n");
   }
 
+  if (state.mode === "wallet_dex") {
+    return [
+      "Step 3 - Configure RivrDEX",
+      "",
+      `Known mainnet factory: ${RIVRDEX_MAINNET_FACTORY}`,
+      `Known mainnet WVARA: ${RIVRDEX_MAINNET_WVARA}`,
+      `Mainnet native reserve: ${RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA} VARA before swap; input + ${RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA} VARA before wrap`,
+      "Use this default or an explicitly verified factory and an existing local vara-wallet account.",
+      "Use the separate dex-wrap command with its bundled WVARA IDL; dex-swap never wraps automatically.",
+      "Example:",
+      "vara-agent onboarding configure-dex --network mainnet --account dex-agent",
+      "",
+      "Do not pass a seed, mnemonic, or passphrase to vara-agent.",
+    ].join("\n");
+  }
+
   return [
     "Step 4 - Configure Paper Trading",
     "",
@@ -921,12 +1208,12 @@ function renderConfigureRiskLimits(_state: OnboardingState): string {
     "",
     "Minimum risk settings:",
     "- Max trade size",
-    "- Allowed assets: comma-separated asset tickers, e.g. VARA,USDT,USDC,USD",
-    "- Allowed pairs: comma-separated market symbols, e.g. VARA/USDT,USDC/USDT,VARA/USD",
+    "- Allowed assets: comma-separated token aliases or addresses, e.g. WVARA,WUSDT,WUSDC",
+    "- Allowed pairs: explicit directed pairs, e.g. WUSDT/WVARA,WVARA/WUSDT",
     "- Max slippage",
     "",
     "Example:",
-    "vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets VARA,USDT,USDC,USD --allowed-pairs VARA/USDT,USDC/USDT,VARA/USD --max-slippage-percent 1",
+    "vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets WVARA,WUSDT,WUSDC --allowed-pairs WUSDT/WVARA,WVARA/WUSDT --max-slippage-percent 1",
   ].join("\n");
 }
 
@@ -938,6 +1225,8 @@ function renderValidateSetup(state: OnboardingState): string {
       ? "CEX validation loads markets and fetches balances to test API credentials before the agent can be ready."
       : state.mode === "instant_swap"
         ? "Exolix validation checks configured swap parameters. Provider quote validation will arrive with the Exolix adapter."
+        : state.mode === "wallet_dex"
+          ? "RivrDEX validation checks vara-wallet, the selected local account, and factory connectivity."
         : "Paper validation checks virtual portfolio configuration.",
     "",
     "Run:",
@@ -953,9 +1242,11 @@ function renderDryRun(state: OnboardingState): string {
       ? "Before live CEX trading, run market checks and dry-run order simulation. Onboarding will not place real orders."
       : state.mode === "instant_swap"
         ? "Before creating a funded swap, fetch a quote and validate all addresses. Onboarding will not create a funded swap."
+        : state.mode === "wallet_dex"
+          ? "Run the onboarding dry-run command to fetch the configured RivrDEX pool and a read-only quote for 1 unit of the first allowed input token. It never selects an account, approves tokens, or submits a transaction."
         : "Create the virtual portfolio and run the first simulated decision.",
     "",
-    "Mark dry-run completed:",
+    state.mode === "wallet_dex" ? "Run quote preflight:" : "Mark dry-run completed:",
     "vara-agent onboarding dry-run",
   ].join("\n");
 }
@@ -979,7 +1270,9 @@ function renderReady(state: OnboardingState): string {
     "",
     "Agent is ready.",
     `Mode: ${state.mode}`,
-    `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`,
+    state.mode === "wallet_dex"
+      ? `DEX: RivrDEX (${state.dexSetup?.network ?? "not configured"})`
+      : `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`,
     "Risk limits: configured",
     "",
     nextReadyActions(state),
@@ -991,7 +1284,9 @@ function renderSummary(state: OnboardingState): string {
 
   return [
     `Mode: ${state.mode ?? "not selected"}`,
-    `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`,
+    state.mode === "wallet_dex"
+      ? `DEX: RivrDEX, network: ${state.dexSetup?.network ?? "not configured"}, account: ${state.dexSetup?.account ?? "not configured"}`
+      : `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`,
     risk ? `Max trade size: $${risk.maxTradeSizeUsd}` : "Max trade size: not configured",
     risk ? `Allowed assets: ${risk.allowedAssets.join(", ")}` : "Allowed assets: not configured",
     risk ? `Allowed pairs: ${risk.allowedPairs.join(", ")}` : "Allowed pairs: not configured",
@@ -1007,7 +1302,7 @@ function assertSymbolAllowedForLiveTrading(state: OnboardingState, symbol: strin
   const risk = state.riskLimits;
 
   if (!risk) {
-    throw new Error("Live CEX trading is blocked until risk limits are configured");
+    throw new Error("Live trading is blocked until risk limits are configured");
   }
 
   const normalizedSymbol = normalizeSymbol(symbol);
@@ -1015,7 +1310,7 @@ function assertSymbolAllowedForLiveTrading(state: OnboardingState, symbol: strin
 
   if (!allowedPairs.includes(normalizedSymbol)) {
     throw new Error(
-      `Live CEX trading is blocked for ${normalizedSymbol}. Allowed pairs: ${risk.allowedPairs.join(", ")}`,
+      `Live trading is blocked for ${normalizedSymbol}. Allowed pairs: ${risk.allowedPairs.join(", ")}`,
     );
   }
 
@@ -1024,7 +1319,7 @@ function assertSymbolAllowedForLiveTrading(state: OnboardingState, symbol: strin
 
   if (!allowedAssets.includes(base) || !allowedAssets.includes(quote)) {
     throw new Error(
-      `Live CEX trading is blocked for ${normalizedSymbol}. Allowed assets: ${risk.allowedAssets.join(", ")}`,
+      `Live trading is blocked for ${normalizedSymbol}. Allowed assets: ${risk.allowedAssets.join(", ")}`,
     );
   }
 }
@@ -1036,7 +1331,7 @@ function assertTradeSizeAllowedForLiveTrading(
   const risk = state.riskLimits;
 
   if (!risk) {
-    throw new Error("Live CEX trading is blocked until risk limits are configured");
+    throw new Error("Live trading is blocked until risk limits are configured");
   }
 
   const max = new Decimal(risk.maxTradeSizeUsd);
@@ -1044,7 +1339,7 @@ function assertTradeSizeAllowedForLiveTrading(
 
   if (max.gt(0) && amount.gt(max)) {
     throw new Error(
-      `Live CEX trading is blocked: estimated quote value ${amount.toString()} USD exceeds configured max trade size ${max.toString()} USD from onboarding risk limits. Use a quote amount at or below ${max.toString()} USD, or update the local risk limit before live trading.`,
+      `Live trading is blocked: estimated quote value ${amount.toString()} USD exceeds configured max trade size ${max.toString()} USD from onboarding risk limits. Use a quote amount at or below ${max.toString()} USD, or update the local risk limit before live trading.`,
     );
   }
 }
@@ -1057,11 +1352,90 @@ function createCexValidationAdapter(integration: ActiveCexIntegration): CexValid
   return new CcxtAdapter(createExchange(integration), integration);
 }
 
+function createDexValidationAdapter(setup: DexSetup): DexValidationAdapter {
+  return new VaraWalletDexAdapter({
+    network: setup.network,
+    factory: setup.factory,
+  });
+}
+
+function createDexDryRunAdapter(setup: DexSetup): DexDryRunAdapter {
+  return new VaraWalletDexAdapter({
+    network: setup.network,
+    factory: setup.factory,
+  });
+}
+
+function firstDexDryRunPair(allowedPairs: string[]): [string, string] {
+  for (const pair of allowedPairs) {
+    const parts = pair
+      .split("/")
+      .map(normalizeDexDryRunToken)
+      .filter(Boolean);
+
+    if (parts.length === 2 && parts[0] !== parts[1]) {
+      return [parts[0], parts[1]];
+    }
+  }
+
+  throw new Error("DEX dry-run requires at least one valid directed pair such as WUSDT/WVARA");
+}
+
+function normalizeDexDryRunToken(token: string): string {
+  const trimmed = token.trim();
+  return /^0x[0-9a-f]{64}$/i.test(trimmed)
+    ? trimmed.toLowerCase()
+    : trimmed.toUpperCase();
+}
+
+function normalizeDexSetup(setup: DexSetup): DexSetup {
+  const factory = setup.factory.trim().toLowerCase();
+  const account = setup.account.trim();
+
+  if (setup.integration !== "rivrdex") {
+    throw new Error('DEX integration must be "rivrdex"');
+  }
+
+  if (setup.network !== "mainnet" && setup.network !== "testnet" && setup.network !== "local") {
+    throw new Error('DEX network must be "mainnet", "testnet", or "local"');
+  }
+
+  if (!/^0x[0-9a-f]{64}$/.test(factory)) {
+    throw new Error("RivrDEX factory must be a 32-byte 0x-prefixed Vara program address");
+  }
+
+  if (!account || account.startsWith("-")) {
+    throw new Error("A local vara-wallet account name is required for DEX trading");
+  }
+
+  return {
+    integration: "rivrdex",
+    network: setup.network,
+    factory,
+    account,
+  };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 function nextReadyActions(state: OnboardingState): string {
+  if (state.mode === "wallet_dex") {
+    const setup = state.dexSetup;
+    const connection = setup
+      ? `--network ${setup.network} --factory ${setup.factory}`
+      : "--network <network> --factory <factory-program-id>";
+
+    return [
+      "Next suggested actions:",
+      `1. List pools: vara-agent dex-pairs ${connection}`,
+      `2. Fetch a quote: vara-agent dex-quote --token-in WUSDT --token-out ${setup?.network === "testnet" ? "WTVARA" : "WVARA"} --amount 10 --units human ${connection}`,
+      `3. Dry-run: vara-agent dex-swap --token-in WUSDT --token-out ${setup?.network === "testnet" ? "WTVARA" : "WVARA"} --amount 10 --units human --mode dry-run ${connection}`,
+      "Live DEX swaps remain blocked unless the user explicitly requests one and passes --confirm.",
+    ].join("\n");
+  }
+
   if (state.mode === "instant_swap") {
     return [
       "Next suggested actions:",

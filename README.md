@@ -1,6 +1,6 @@
 # Spot Trading Skill
 
-Local TypeScript CLI and skill package for CEX spot trading routes and exchange execution. VARA remains a default example, but trading commands can use any active spot pair supported by the selected exchange.
+Local TypeScript CLI and skill package for spot trading through supported CEXs and RivrDEX on Vara Network. VARA remains a default example, but CEX commands support any allowed active pair and DEX commands support token aliases or Vara program addresses.
 
 ## Install
 
@@ -8,6 +8,12 @@ Install from npm without cloning the repository:
 
 ```bash
 npm install -g vara-trading-skill
+```
+
+DEX trading also requires `vara-wallet >= 0.20.3`:
+
+```bash
+npm install -g vara-wallet
 ```
 
 Install the agent skill pack from GitHub:
@@ -67,6 +73,7 @@ Continue through the wizard:
 
 ```bash
 vara-agent onboarding understand
+vara-agent onboarding choose-mode --mode cex_exchange
 vara-agent onboarding choose-integration --integration mexc
 vara-agent onboarding choose-integration --integration gateio
 vara-agent onboarding choose-integration --integration coinbase
@@ -75,13 +82,20 @@ vara-agent onboarding choose-integration --integration gateio,coinbase
 vara-agent onboarding choose-integration --integration all
 ```
 
+For RivrDEX instead:
+
+```bash
+vara-agent onboarding choose-mode --mode wallet_dex
+vara-agent onboarding choose-integration --integration rivrdex
+```
+
 For machine-readable output:
 
 ```bash
 vara-agent onboarding --json
 ```
 
-Active onboarding supports CEX trading on MEXC, Gate.io, Coinbase, custom comma-separated selections, or all active exchanges. CEX live trading requires completing the full wizard, including checklist, local credentials, risk limits, validation, dry-run, and final confirmation. Crypto.com, Exolix, Banxa, and DEX/on-chain flows remain planned future integrations.
+Active onboarding supports CEX trading on MEXC, Gate.io, and Coinbase plus wallet-based trading through RivrDEX on Vara Network. Every live mode requires its checklist, risk limits, validation, dry-run, and final confirmation. Crypto.com, Exolix, and Banxa remain planned integrations.
 
 For custom exchange selection, use comma-separated exchange IDs such as `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`.
 
@@ -117,6 +131,28 @@ vara-agent onboarding final-confirm --confirm
 `--allowed-pairs` is a comma-separated list of market symbols, for example `VARA/USDT,USDC/USDT,VARA/USDC,VARA/USD`.
 `onboarding validate` loads markets and fetches balances to test the configured API credentials.
 
+RivrDEX setup uses an encrypted local `vara-wallet` account. The CLI includes the known mainnet deployment; re-verify it before enabling live swaps:
+
+```bash
+vara-wallet wallet create --name dex-agent
+
+# Edit ~/.vara-trading-agent/.env:
+# VARA_DEX_NETWORK=mainnet
+# VARA_DEX_FACTORY=0x943b74e9655497ee984022c7ecd6c5016edacc8eaf3a372d81c95efa83dd3f21
+# VARA_DEX_ACCOUNT=dex-agent
+
+vara-agent onboarding choose-mode --mode wallet_dex
+vara-agent onboarding choose-integration --integration rivrdex
+vara-agent onboarding checklist --confirm
+vara-agent onboarding configure-dex --network mainnet --account dex-agent
+vara-agent onboarding configure-risk --max-trade-size-usd 50 --allowed-assets WVARA,WUSDT,WUSDC --allowed-pairs WUSDT/WVARA,WVARA/WUSDT --max-slippage-percent 1
+vara-agent onboarding validate
+vara-agent onboarding dry-run
+vara-agent onboarding final-confirm --confirm
+```
+
+`onboarding validate` checks the installed `vara-wallet` version, local account, network connectivity, and factory. The following `onboarding dry-run` command automatically reads the first allowed pool and fetches a quote for `1` human input unit; it does not select an account, approve, sign, or submit. Wallet seeds, mnemonics, and passphrases must never be passed to `vara-agent` or pasted into chat.
+
 ## Run
 
 ```bash
@@ -138,9 +174,95 @@ vara-agent buy --provider mexc --symbol VARA/USDT --quote-amount 10 --mode dry-r
 vara-agent limit-buy --provider mexc --symbol VARA/USDT --quote-amount 2 --price 0.000605 --mode dry-run
 vara-agent limit-sell --provider mexc --symbol VARA/USDT --base-amount 1000 --price 0.000604 --mode dry-run
 vara-agent sell --provider mexc --symbol USDC/USDT --base-amount 10 --mode dry-run
+vara-agent dex-pairs --network mainnet
+vara-agent dex-pool --token0 WUSDT --token1 WVARA --network mainnet
+vara-agent dex-quote --token-in WUSDT --token-out WVARA --amount 10 --units human --network mainnet
+vara-agent dex-wrap --amount 10 --units human --network mainnet --mode dry-run
+vara-agent dex-unwrap --network mainnet --mode dry-run
+vara-agent dex-swap --token-in WUSDT --token-out WVARA --amount 10 --units human --mode dry-run --network mainnet
 ```
 
 `balance` returns a compact summary of non-zero balances only.
+
+## RivrDEX Trading
+
+DEX commands delegate signing and on-chain interaction to `vara-wallet`; this project never reads wallet secrets. `dex-pairs`, `dex-pool`, and `dex-quote` are read-only.
+
+Known Vara mainnet deployment:
+
+- factory: `0x943b74e9655497ee984022c7ecd6c5016edacc8eaf3a372d81c95efa83dd3f21`
+- VARA/USDT pair: `0x038534fe3ec91c4a9b4074f14908bfeca6358da0515772a428d8c489fdd134a1`
+- WVARA token: `0x29c42c668012b1ce20720e4615229215023281ef4676fdc77bf047d7fbcb9d17`
+- WUSDT token: `0x4255ff4a87a4c13dc39f74ace8c4948bbef2f75fb639d66639a1cfcc99e6243e`
+
+The pool is shown as VARA/USDT by RivrDEX. `vara-wallet` addresses the tokenized assets as `WVARA` and `WUSDT`. The known mainnet factory is selected automatically; `--factory` remains available for an explicitly verified override. Testnet and local commands require their own factory and never fall back to the mainnet address.
+
+RivrDEX cannot consume native VARA directly. Selling VARA requires wrapping it into WVARA before the swap; buying through this pool returns WVARA rather than native VARA. `dex-wrap` calls `VftNativeExchange/Mint` with no arguments and attaches the requested native VARA amount as message value. The verified `vft_vara.idl` is bundled with the package; `--idl` is available only as an explicit override.
+
+The verified mainnet Pair call attaches a gas limit of `150000000000` by default. On Vara mainnet runtime spec 11000, `valuePerGas=100`, so it can reserve up to `15 VARA`; the existential deposit is `1 VARA`. The CLI therefore enforces at least `17 VARA` of free native balance immediately before a mainnet swap. Before starting a native-input workflow that wraps `N VARA`, it enforces at least `N + 18 VARA`, leaving additional room for Mint, Approve, and extrinsic fees. Revalidate these constants after a runtime upgrade.
+
+Preview the encoded call without selecting an account, transferring VARA, or submitting a message:
+
+```bash
+vara-agent dex-wrap --amount 10 --units human --network mainnet --mode dry-run
+```
+
+Live wrapping is a separate state-changing operation. It requires completed `wallet_dex` onboarding, WVARA in the allowed assets, a fresh WVARA/WUSDT quote, the native reserve, the onboarded account, and explicit confirmation. The CLI derives the USD risk value from the quote's WUSDT output. That confirmation may be the single confirmation for a fully disclosed native-VARA trade chain:
+
+```bash
+vara-agent dex-wrap \
+  --amount 10 \
+  --units human \
+  --network mainnet \
+  --account dex-agent \
+  --mode live \
+  --confirm
+```
+
+The low-level `dex-swap` command never wraps automatically; the native-VARA workflow invokes the separate wrapper commands around it.
+
+For a user-facing swap involving native VARA, execute the commands as one disclosed, non-atomic workflow:
+
+1. When native VARA is the input, call `dex-wrap` for the exact input or slippage-capped maximum.
+2. Let `dex-swap` clear any older allowance, approve and verify the exact input or slippage-capped exact-output maximum, call the verified Pair with 150-billion gas, and clear any remaining allowance.
+3. When native VARA is the output—or an exact-output sale leaves unused WVARA—call `dex-unwrap` to return WVARA to native VARA.
+
+The stages are separate transactions and are not atomic. One explicit user confirmation may cover the whole disclosed chain when the account, network, assets, amount bound, slippage, USD estimate, ordered stages, and full `BurnAll` scope are shown in advance and remain unchanged. Every state-changing `vara-agent` workflow invocation still includes `--confirm` as a local interlock.
+
+Verify balances after every submitted transaction. `BurnAll` consumes the account's full WVARA balance, including any WVARA that existed before the swap, so its total scope must be included in that confirmation.
+
+To return WVARA to native VARA, use `dex-unwrap`. It calls `VftNativeExchange/BurnAll`, so it converts the account's entire WVARA balance. The CLI reads that balance and derives the risk value from a fresh WVARA/WUSDT quote. Live mode lets `vara-wallet` calculate gas automatically by default; `--gas-limit` is only a manual fallback:
+
+```bash
+vara-agent dex-unwrap \
+  --network mainnet \
+  --account dex-agent \
+  --mode live \
+  --confirm
+```
+
+`dex-swap` defaults to dry-run. In dry-run it fetches a quote only: it does not approve a token, sign anything, or submit a swap.
+
+Live execution requires completed `wallet_dex` onboarding, the exact verified network/factory/account, an allowlisted directed pair, a USD-size estimate within the configured limit, acceptable slippage, and `--confirm`:
+
+```bash
+vara-agent dex-swap \
+  --token-in WUSDT \
+  --token-out WVARA \
+  --amount 10 \
+  --units human \
+  --network mainnet \
+  --account dex-agent \
+  --slippage-bps 100 \
+  --mode live \
+  --confirm
+```
+
+Every live swap fetches a fresh quote before the risk check. The CLI derives the USD value from `amountOutFormatted` for WVARA -> WUSDT and `amountInFormatted` for WUSDT -> WVARA. `--estimated-value-usd` is required only when neither side is USD-like; when supplied for a USD-like pair, it may raise but never lower the quote-derived value.
+
+For the verified mainnet pair, auto-approve is handled inside `vara-agent`: omit `--skip-approve` and the command reads the 32-byte owner ActorId, clears any old allowance, creates and verifies the exact raw allowance, invokes the typed Pair method with the default `150000000000` gas limit, and clears any remainder. This path bypasses the Pair gas-estimation failure. Pass `--gas-limit` only to use a different reviewed Pair limit.
+
+`--skip-approve` is an expert option: the current allowance must already equal the freshly derived raw bound exactly. The CLI still verifies and clears it after the Pair attempt. Keep automatic gas calculation for `BurnAll`.
 
 ## Withdrawal Flow
 
@@ -299,4 +421,4 @@ Use trading limits, a separate subaccount, and only funds you are willing to tra
 
 ## Release Scope
 
-The active release supports MEXC, Gate.io, and Coinbase CEX trading, local onboarding, read-only market/account checks, order placement, order management, tracked-order watching, withdrawal checks, and explicitly confirmed API withdrawals for supported withdrawal providers. Crypto.com, Exolix real swap execution, Banxa checkout creation, Vara wallet validation, DEX trading, 24/7 autonomous monitoring, conditional orders, arbitrage, and automatic route optimization remain future plans.
+The active release supports MEXC, Gate.io, and Coinbase CEX trading plus RivrDEX quotes and explicitly confirmed on-chain swaps through `vara-wallet`. It includes local onboarding, risk allowlists, read-only market/account/pool checks, CEX order management, tracked-order watching, withdrawal checks, and explicitly confirmed API withdrawals for supported withdrawal providers. Crypto.com, Exolix real swap execution, Banxa checkout creation, 24/7 autonomous monitoring, conditional orders, arbitrage, and automatic route optimization remain future plans.

@@ -1,6 +1,7 @@
 import path from "node:path";
 import os from "node:os";
 import dotenv from "dotenv";
+import { getKnownRivrDexFactory } from "./dex/rivrdexDeployments.js";
 
 const envPath = path.join(os.homedir(), ".vara-trading-agent", ".env");
 
@@ -59,6 +60,25 @@ export function getAllowedExchanges(): string[] {
 
 export function getAllowedQuotes(): string[] {
   return getCsvEnv("VARA_AGENT_ALLOWED_QUOTES");
+}
+
+export function getDexFactory(network = getDexNetwork()): string | undefined {
+  const configuredNetwork = getDexNetwork();
+  const configuredFactory = getEnv("VARA_DEX_FACTORY");
+
+  if (configuredFactory && network === configuredNetwork) {
+    return configuredFactory;
+  }
+
+  return getKnownRivrDexFactory(network);
+}
+
+export function getDexNetwork(): string {
+  return getEnv("VARA_DEX_NETWORK") ?? "mainnet";
+}
+
+export function getDexAccount(): string | undefined {
+  return getEnv("VARA_DEX_ACCOUNT");
 }
 
 export function isWithdrawalEnabled(): boolean {

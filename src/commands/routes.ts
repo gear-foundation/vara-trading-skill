@@ -1,6 +1,15 @@
-import { getAllowedExchanges, getAllowedQuotes } from "../config.js";
+import {
+  getAllowedExchanges,
+  getAllowedQuotes,
+  getDexFactory,
+  getDexNetwork,
+} from "../config.js";
+import {
+  getKnownRivrDexPair,
+  getKnownRivrDexWrappedNative,
+} from "../dex/rivrdexDeployments.js";
 import { printOk } from "../json.js";
-import type { TradeSide, TradingRoute } from "../types.js";
+import type { DexNetwork, TradeSide, TradingRoute } from "../types.js";
 
 export function routes(
   side: TradeSide,
@@ -99,6 +108,49 @@ export function routes(
     });
   }
 
+  const dexNetwork = normalizeDexNetwork(getDexNetwork());
+  const dexFactory = getDexFactory(dexNetwork);
+  const dexAsset = toDexToken(base, dexNetwork);
+  const dexQuote = toDexToken(q, dexNetwork);
+  const wrappedNative = getKnownRivrDexWrappedNative(dexNetwork);
+  const dexPair = dexAsset && dexQuote && dexFactory
+    ? getKnownRivrDexPair(dexNetwork, dexFactory, dexAsset, dexQuote)
+    : undefined;
+  if (dexAsset && dexQuote && dexFactory && dexPair && wrappedNative) {
+    result.push({
+      type: "dex_swap",
+      provider: "rivrdex",
+      network: dexNetwork,
+      tokenIn: side === "buy" ? dexQuote : dexAsset,
+      tokenOut: side === "buy" ? dexAsset : dexQuote,
+      requiresWallet: true,
+      factoryConfigured: true,
+      factoryAddress: dexFactory,
+      pairAddress: dexPair.address,
+      nativeAssetHandling: {
+        nativeSymbol: wrappedNative.nativeSymbol,
+        wrappedSymbol: wrappedNative.symbol,
+        wrappedAddress: wrappedNative.address,
+        wrapRequiredBeforeSwap: side === "sell" && base === "VARA",
+        outputIsWrapped: side === "buy" && base === "VARA",
+        unwrapRequiredAfterSwap: side === "buy" && base === "VARA",
+        automaticWrappingAvailable: wrappedNative.automaticWrappingAvailable,
+      },
+      notes: [
+        "Known mainnet VARA/USDT pool; vara-wallet uses the WVARA/WUSDT token aliases",
+        side === "sell"
+          ? "Workflow: wrap native VARA into WVARA, approve the exact bound, call the verified Pair with 150-billion gas, clear allowance, then unwrap any unused WVARA"
+          : "Workflow: approve the exact bound, call the verified Pair with 150-billion gas, clear allowance, then unwrap the full WVARA balance into native VARA",
+        "The wrapper, approval, swap, allowance cleanup, and unwrap stages are separate on-chain transactions",
+        "One explicit confirmation may cover the disclosed chain while its account, amount bound, quote, and slippage remain unchanged",
+        "Mainnet requires at least 17 native VARA before swap; a native-input workflow starts with the input amount plus an 18 VARA reserve",
+        "The USD risk value is derived from the WUSDT side of a fresh quote",
+        "Run dex-pool and dex-quote before execution to confirm current reserves and inspect price impact",
+        "Live swaps require wallet_dex onboarding and explicit confirmation",
+      ],
+    });
+  }
+
   printOk({
     asset: base,
     side,
@@ -106,6 +158,27 @@ export function routes(
     amount,
     routes: result,
   });
+}
+
+function toDexToken(asset: string, network: DexNetwork): string | undefined {
+  if (asset === "VARA") {
+    return network === "testnet" ? "WTVARA" : "WVARA";
+  }
+
+  return {
+    USDT: "WUSDT",
+    USDC: "WUSDC",
+    ETH: "WETH",
+    BTC: "WBTC",
+  }[asset];
+}
+
+function normalizeDexNetwork(value: string): DexNetwork {
+  if (value === "mainnet" || value === "testnet" || value === "local") {
+    return value;
+  }
+
+  return "mainnet";
 }
 
 function normalizeAsset(asset: string): string {

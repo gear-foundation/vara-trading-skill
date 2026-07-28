@@ -1,5 +1,6 @@
 export type IntegrationType =
   | "cex_trading"
+  | "dex_trading"
   | "fiat_onramp"
   | "instant_swap"
   | "vara_wallet"
@@ -15,11 +16,16 @@ export type Provider =
   | CexProvider
   | "banxa"
   | "exolix"
+  | "rivrdex"
   | "vara";
 
 export type TradeSide = "buy" | "sell";
 
 export type ExecutionMode = "dry-run" | "live";
+
+export type DexNetwork = "mainnet" | "testnet" | "local";
+
+export type DexUnits = "human" | "raw";
 
 export type TradingRoute =
   | {
@@ -48,6 +54,27 @@ export type TradingRoute =
       crypto: string;
       requiresWalletAddress: true;
       returnsCheckoutUrl: true;
+      notes?: string[];
+    }
+  | {
+      type: "dex_swap";
+      provider: "rivrdex";
+      network: DexNetwork;
+      tokenIn: string;
+      tokenOut: string;
+      requiresWallet: true;
+      factoryConfigured: boolean;
+      factoryAddress: string;
+      pairAddress: string;
+      nativeAssetHandling: {
+        nativeSymbol: "VARA";
+        wrappedSymbol: "WVARA";
+        wrappedAddress: string;
+        wrapRequiredBeforeSwap: boolean;
+        outputIsWrapped: boolean;
+        unwrapRequiredAfterSwap: boolean;
+        automaticWrappingAvailable: boolean;
+      };
       notes?: string[];
     };
 

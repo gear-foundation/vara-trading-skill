@@ -21,7 +21,7 @@ export async function initConfig(overwrite: boolean): Promise<void> {
       path: envPath,
       message: "Config already exists and was not changed.",
       next_steps: [
-        `Edit ${envPath} locally to add or update API keys.`,
+        `Edit ${envPath} locally to add or update CEX credentials or RivrDEX settings.`,
         "Run onboarding with: vara-agent onboarding interactive",
         "Use --overwrite only if you intentionally want to replace the existing config template.",
       ],
@@ -41,9 +41,9 @@ export async function initConfig(overwrite: boolean): Promise<void> {
     created: true,
     exists: true,
     path: envPath,
-    message: "Config template created. Edit this file locally and add API keys only on your machine.",
+    message: "Config template created. Edit it locally for CEX credentials or RivrDEX settings; keep all secrets on your machine.",
     next_steps: [
-      `Edit ${envPath} locally to add API keys.`,
+      `Edit ${envPath} locally to add CEX credentials or RivrDEX settings.`,
       "Run onboarding with: vara-agent onboarding interactive",
     ],
   });

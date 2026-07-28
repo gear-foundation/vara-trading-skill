@@ -18,6 +18,14 @@ import { openOrders, orders } from "./commands/orders.js";
 import { sellSpot } from "./commands/sell.js";
 import { watchOrders } from "./commands/watch.js";
 import { withdrawAsset, withdrawalCheck, withdrawalGuide } from "./commands/withdrawal.js";
+import {
+  dexPairs,
+  dexPool,
+  dexQuote,
+  dexSwap,
+  dexUnwrap,
+  dexWrap,
+} from "./commands/dex.js";
 import type { CexProvider, ExecutionMode, TradeSide } from "./types.js";
 
 const ACTIVE_CEX_PROVIDER_HELP = "mexc | gateio | coinbase";
@@ -31,6 +39,15 @@ program
   .version("0.1.4");
 
 registerOnboardingCommand(program);
+
+function addDexConnectionOptions(command: Command): Command {
+  return command
+    .option("--network <network>", "mainnet | testnet | local; falls back to VARA_DEX_NETWORK")
+    .option(
+      "--factory <address>",
+      "RivrDEX factory; defaults to the known mainnet deployment or matching VARA_DEX_FACTORY",
+    );
+}
 
 program
   .command("init-config")
@@ -284,6 +301,129 @@ program
       process.exitCode = 1;
     }
   });
+
+addDexConnectionOptions(
+  program
+    .command("dex-pairs")
+    .description("List RivrDEX trading pairs through vara-wallet")
+    .option("--limit <limit>", "maximum pairs to return", "50"),
+).action(async (options) => {
+  try {
+    await dexPairs(options);
+  } catch (error) {
+    printError(error);
+    process.exitCode = 1;
+  }
+});
+
+program
+  .command("dex-wrap")
+  .description("Wrap native VARA into WVARA through VftNativeExchange/Mint")
+  .requiredOption("--amount <amount>", "native VARA value to attach")
+  .option("--units <units>", "human | raw", "human")
+  .option("--network <network>", "mainnet; falls back to VARA_DEX_NETWORK")
+  .option("--idl <path>", "override the bundled verified WVARA Sails IDL")
+  .option("--account <name>", "local vara-wallet account; falls back to VARA_DEX_ACCOUNT")
+  .option("--estimated-value-usd <amount>", "optional higher risk value; WVARA/WUSDT derives it from a fresh quote")
+  .option("--mode <mode>", "dry-run or live", "dry-run")
+  .option("--confirm", "confirm attaching and sending this exact native VARA amount")
+  .action(async (options) => {
+    try {
+      await dexWrap({
+        ...options,
+        confirmed: options.confirm === true,
+      });
+    } catch (error) {
+      printError(error);
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command("dex-unwrap")
+  .description("Unwrap the full WVARA balance into native VARA through VftNativeExchange/BurnAll")
+  .option("--network <network>", "mainnet; falls back to VARA_DEX_NETWORK")
+  .option("--idl <path>", "override the bundled verified WVARA Sails IDL")
+  .option("--account <name>", "local vara-wallet account; falls back to VARA_DEX_ACCOUNT")
+  .option("--estimated-value-usd <amount>", "optional higher risk value; full WVARA balance is quoted through WUSDT")
+  .option("--gas-limit <gas>", "optional fallback; live mode calculates gas automatically by default")
+  .option("--mode <mode>", "dry-run or live", "dry-run")
+  .option("--confirm", "confirm burning the full WVARA balance and returning native VARA")
+  .action(async (options) => {
+    try {
+      await dexUnwrap({
+        ...options,
+        confirmed: options.confirm === true,
+      });
+    } catch (error) {
+      printError(error);
+      process.exitCode = 1;
+    }
+  });
+
+addDexConnectionOptions(
+  program
+    .command("dex-pool")
+    .description("Inspect one RivrDEX pool")
+    .requiredOption("--token0 <token>", "token alias or 0x program address")
+    .requiredOption("--token1 <token>", "token alias or 0x program address"),
+).action(async (options) => {
+  try {
+    await dexPool(options);
+  } catch (error) {
+    printError(error);
+    process.exitCode = 1;
+  }
+});
+
+addDexConnectionOptions(
+  program
+    .command("dex-quote")
+    .description("Fetch a read-only RivrDEX quote")
+    .requiredOption("--token-in <token>", "input token alias or 0x program address")
+    .requiredOption("--token-out <token>", "output token alias or 0x program address")
+    .requiredOption("--amount <amount>", "input amount, or output amount with --exact-out")
+    .option("--units <units>", "human | raw", "human")
+    .option("--exact-out", "quote the required input for an exact output"),
+).action(async (options) => {
+  try {
+    await dexQuote(options);
+  } catch (error) {
+    printError(error);
+    process.exitCode = 1;
+  }
+});
+
+addDexConnectionOptions(
+  program
+    .command("dex-swap")
+    .description("Dry-run or execute an explicitly confirmed RivrDEX swap")
+    .requiredOption("--token-in <token>", "input token alias or 0x program address")
+    .requiredOption("--token-out <token>", "output token alias or 0x program address")
+    .requiredOption("--amount <amount>", "input amount, or output amount with --exact-out")
+    .option("--units <units>", "human | raw", "human")
+    .option("--account <name>", "local vara-wallet account; falls back to VARA_DEX_ACCOUNT")
+    .option("--slippage-bps <bps>", "slippage tolerance in basis points", "100")
+    .option("--deadline <seconds>", "transaction deadline in seconds", "300")
+    .option("--estimated-value-usd <amount>", "required only when neither quote side is USD-like; otherwise it can only raise the derived value")
+    .option("--gas-limit <gas>", "override the reviewed Pair gas limit; known mainnet pairs default to 150000000000")
+    .option("--skip-approve", "reuse only an exact verified pair allowance; CLI still verifies and cleans it up")
+    .option("--voucher <id>", "optional Vara voucher id")
+    .option("--exact-out", "swap for an exact output amount")
+    .option("--mode <mode>", "dry-run or live", "dry-run")
+    .option("--confirm", "confirm submitting this exact live on-chain swap"),
+).action(async (options) => {
+  try {
+    await dexSwap({
+      ...options,
+      deadlineSeconds: options.deadline,
+      confirmed: options.confirm === true,
+    });
+  } catch (error) {
+    printError(error);
+    process.exitCode = 1;
+  }
+});
 
 program
   .command("buy")

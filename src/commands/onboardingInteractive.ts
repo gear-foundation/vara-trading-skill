@@ -1,11 +1,19 @@
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { getDexFactory } from "../config.js";
+import {
+  RIVRDEX_MAINNET_FACTORY,
+  RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA,
+  RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA,
+  RIVRDEX_MAINNET_WVARA,
+} from "../dex/rivrdexDeployments.js";
 
 import {
   acceptRiskWarning,
   chooseIntegration,
   chooseTradingMode,
   completeDryRun,
+  configureDexSetup,
   configureExolixSetup,
   configurePaperTrading,
   configureRiskLimits,
@@ -83,7 +91,11 @@ async function resumeWizard(rl: ReturnType<typeof createInterface>): Promise<voi
     case "choose_mode":
       return await runChooseModeStep(rl);
     case "choose_integration":
-      return state.mode === "cex_exchange" ? await runCexFlow(rl) : await runExolixFlow(rl);
+      return state.mode === "cex_exchange"
+        ? await runCexFlow(rl)
+        : state.mode === "wallet_dex"
+          ? await runDexFlow(rl)
+          : await runExolixFlow(rl);
     case "show_instructions":
       if (state.mode === "paper_trading") {
         return await runPaperFlow(rl);
@@ -91,13 +103,19 @@ async function resumeWizard(rl: ReturnType<typeof createInterface>): Promise<voi
 
       return state.mode === "cex_exchange"
         ? await runCexAfterIntegration(rl)
-        : await runExolixAfterIntegration(rl);
+        : state.mode === "wallet_dex"
+          ? await runDexAfterIntegration(rl)
+          : await runExolixAfterIntegration(rl);
     case "select_execution_mode":
       return await runExolixExecutionAndParams(rl);
     case "connect_credentials":
       return await runCexCredentialsAndBeyond(rl);
     case "configure_trade_params":
-      return state.mode === "instant_swap" ? await runExolixParams(rl) : await runPaperFlow(rl);
+      return state.mode === "instant_swap"
+        ? await runExolixParams(rl)
+        : state.mode === "wallet_dex"
+          ? await runDexSetup(rl)
+          : await runPaperFlow(rl);
     case "configure_risk_limits":
       await configureRisk(rl);
       return await resumeWizard(rl);
@@ -138,19 +156,12 @@ async function runChooseModeStep(rl: ReturnType<typeof createInterface>): Promis
     { label: "Exchange Trading - MEXC / Gate.io / Coinbase", value: "cex_exchange" },
     { label: "Paper Trading - planned for later", value: "paper_trading" },
     { label: "Instant Swap Provider - planned for later", value: "instant_swap" },
-    { label: "Wallet / DEX Trading - planned for later", value: "wallet_dex" },
+    { label: "Wallet / DEX Trading - RivrDEX on Vara", value: "wallet_dex" },
     { label: "Cancel", value: "cancel" },
   ]);
 
   if (mode === "cancel") {
     throw new OnboardingCancelled();
-  }
-
-  if (mode === "wallet_dex") {
-    console.log("");
-    console.log("Wallet / DEX Trading is planned for later.");
-    console.log("Please restart and choose Paper Trading, Exchange Trading, or Instant Swap Provider.");
-    return;
   }
 
   await chooseTradingMode(mode);
@@ -159,9 +170,69 @@ async function runChooseModeStep(rl: ReturnType<typeof createInterface>): Promis
     await runPaperFlow(rl);
   } else if (mode === "cex_exchange") {
     await runCexFlow(rl);
+  } else if (mode === "wallet_dex") {
+    await runDexFlow(rl);
   } else {
     await runExolixFlow(rl);
   }
+}
+
+async function runDexFlow(rl: ReturnType<typeof createInterface>): Promise<void> {
+  await chooseIntegration("rivrdex");
+  await runDexAfterIntegration(rl);
+}
+
+async function runDexAfterIntegration(rl: ReturnType<typeof createInterface>): Promise<void> {
+  console.log("");
+  printDexInstructions();
+
+  const checklist = await choose(rl, "Confirm RivrDEX safety checklist", [
+    { label: "All checklist items are true", value: "confirm" },
+    { label: "Cancel", value: "cancel" },
+  ]);
+
+  if (checklist === "cancel") {
+    throw new OnboardingCancelled();
+  }
+
+  await confirmChecklist();
+  await runDexSetup(rl);
+}
+
+async function runDexSetup(rl: ReturnType<typeof createInterface>): Promise<void> {
+  console.log("");
+  printDexSetup();
+
+  const network = await choose(rl, "Vara network", [
+    { label: "Mainnet", value: "mainnet" },
+    { label: "Testnet", value: "testnet" },
+    { label: "Local", value: "local" },
+  ]);
+  const defaultFactory = getDexFactory(network);
+  const factory = defaultFactory
+    ? await askText(rl, "Verified RivrDEX factory program address", defaultFactory)
+    : await askRequiredText(rl, "Verified RivrDEX factory program address");
+  const account = await askText(rl, "Local vara-wallet account name", "dex-agent");
+
+  await configureDexSetup({
+    integration: "rivrdex",
+    network,
+    factory,
+    account,
+  });
+
+  await configureRisk(rl);
+
+  try {
+    await validateAndDryRun(rl);
+  } catch (error) {
+    console.log("");
+    console.log(error instanceof Error ? error.message : String(error));
+    console.log("Verify vara-wallet, the local account, network connectivity, and factory address, then run onboarding again.");
+    return;
+  }
+
+  await finalConfirm(rl);
 }
 
 async function runPaperFlow(rl: ReturnType<typeof createInterface>): Promise<void> {
@@ -331,11 +402,20 @@ async function configureRisk(rl: ReturnType<typeof createInterface>): Promise<vo
   console.log("");
   printRiskStep();
   const selectedIntegrations = getSelectedCexIntegrations(readOnboardingState());
+  const currentState = readOnboardingState();
+  const mode = currentState.mode;
+  const dexVara = currentState.dexSetup?.network === "testnet" ? "WTVARA" : "WVARA";
   const includesCoinbase = selectedIntegrations.includes("coinbase");
-  const defaultAllowedAssets = includesCoinbase ? "VARA,USDT,USDC,USD" : "VARA,USDT,USDC";
-  const defaultAllowedPairs = includesCoinbase
-    ? "VARA/USDT,USDC/USDT,VARA/USD"
-    : "VARA/USDT,USDC/USDT";
+  const defaultAllowedAssets = mode === "wallet_dex"
+    ? `${dexVara},WUSDT,WUSDC`
+    : includesCoinbase
+      ? "VARA,USDT,USDC,USD"
+      : "VARA,USDT,USDC";
+  const defaultAllowedPairs = mode === "wallet_dex"
+    ? `WUSDT/${dexVara},${dexVara}/WUSDT`
+    : includesCoinbase
+      ? "VARA/USDT,USDC/USDT,VARA/USD"
+      : "VARA/USDT,USDC/USDT";
 
   const riskLimits: RiskLimits = {
     maxTradeSizeUsd: await askNumber(rl, "Max trade size USD", 50),
@@ -373,6 +453,14 @@ async function runDryRunOnly(rl: ReturnType<typeof createInterface>): Promise<vo
   console.log("");
   printDryRunStep();
 
+  if (readOnboardingState().mode === "wallet_dex") {
+    console.log("");
+    console.log("Running read-only RivrDEX pool and quote preflight...");
+    await completeDryRun();
+    console.log("RivrDEX quote preflight completed. No account was selected and no transaction was submitted.");
+    return;
+  }
+
   const dryRun = await choose(rl, "Mark dry-run completed?", [
     { label: "Dry-run completed / continue", value: "continue" },
     { label: "Cancel", value: "cancel" },
@@ -407,16 +495,15 @@ async function finalConfirm(rl: ReturnType<typeof createInterface>): Promise<voi
 function printWelcome(): void {
   console.log("Step 0 - Welcome / Risk Warning");
   console.log("");
-  console.log("This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.");
+  console.log("This agent can analyze and execute spot trades on supported CEXs and RivrDEX after setup.");
   console.log("");
   console.log("Crypto trading is risky. Start with dry-run or small amounts.");
 }
 
 function printChooseMode(): void {
-  console.log("Future Step - Choose Mode");
+  console.log("Step 1 - Choose Mode");
   console.log("");
-  console.log("Active onboarding uses CEX trading on MEXC, Gate.io, and Coinbase.");
-  console.log("Other modes remain planned for later and are kept in code as future integrations.");
+  console.log("Active live modes are CEX exchange trading and RivrDEX wallet trading.");
   console.log("");
 }
 
@@ -473,6 +560,35 @@ function printCexCredentialsStep(): void {
   console.log("");
 }
 
+function printDexInstructions(): void {
+  console.log("Step 2 - Connect RivrDEX Wallet");
+  console.log("");
+  console.log("RivrDEX swaps settle on Vara Network and are signed by a local vara-wallet account.");
+  console.log("The trading CLI never receives a seed, mnemonic, or wallet passphrase.");
+  console.log("");
+  console.log("Safety checklist:");
+  console.log("[ ] vara-wallet >= 0.20.3 is installed");
+  console.log("[ ] I created or imported a dedicated limited-balance wallet locally");
+  console.log(`[ ] I verified the RivrDEX factory address (known mainnet: ${RIVRDEX_MAINNET_FACTORY})`);
+  console.log(`[ ] I understand native VARA must be wrapped into WVARA (${RIVRDEX_MAINNET_WVARA}) before selling on RivrDEX`);
+  console.log(`[ ] I will keep at least ${RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA} native VARA before a mainnet swap and input + ${RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA} VARA before wrapping`);
+  console.log("[ ] I understand swaps and token approvals are on-chain and irreversible");
+  console.log("[ ] I will fetch a quote and inspect price impact before every live swap");
+  console.log("");
+}
+
+function printDexSetup(): void {
+  console.log("Step 3 - Configure RivrDEX");
+  console.log("");
+  console.log("Choose the network, verify the factory address, and select a local vara-wallet account.");
+  console.log(`Mainnet default factory: ${RIVRDEX_MAINNET_FACTORY}`);
+  console.log(`Mainnet WVARA: ${RIVRDEX_MAINNET_WVARA}`);
+  console.log(`Mainnet native reserve: ${RIVRDEX_MAINNET_MIN_SWAP_NATIVE_BALANCE_VARA} VARA before swap; input + ${RIVRDEX_MAINNET_WORKFLOW_NATIVE_RESERVE_VARA} VARA before wrap`);
+  console.log("Use the separate dex-wrap command with its bundled WVARA IDL; dex-swap never wraps automatically.");
+  console.log("Do not paste a seed, mnemonic, or passphrase.");
+  console.log("");
+}
+
 function printExolixInstructions(): void {
   console.log("Step 3 - Connect Exolix Swap Flow");
   console.log("");
@@ -508,8 +624,8 @@ function printRiskStep(): void {
   console.log("Step 4 - Configure Risk Limits");
   console.log("");
   console.log("This step is required before the agent can be ready.");
-  console.log("Allowed assets format: VARA,USDT,USDC,USD");
-  console.log("Allowed pairs format: VARA/USDT,USDC/USDT,VARA/USD");
+  console.log("Allowed assets format: token aliases or addresses, e.g. WVARA,WUSDT,WUSDC");
+  console.log("Allowed pairs are directional, e.g. WUSDT/WVARA,WVARA/WUSDT");
   console.log("");
 }
 
@@ -521,9 +637,12 @@ function printValidationStep(): void {
 }
 
 function printDryRunStep(): void {
+  const state = readOnboardingState();
   console.log("Step 6 - Dry-run");
   console.log("");
-  console.log("Before live execution, run or confirm a dry-run. Onboarding does not place real orders or create funded swaps.");
+  console.log(state.mode === "wallet_dex"
+    ? "Onboarding now reads the configured pool and fetches a quote. It does not select an account, approve, sign, or submit."
+    : "Before live execution, run or confirm a dry-run. Onboarding does not place real orders or create funded swaps.");
   console.log("");
 }
 
@@ -534,7 +653,9 @@ function printFinalConfirmation(): void {
   console.log("Step 7 - Final Confirmation");
   console.log("");
   console.log(`Mode: ${state.mode ?? "not selected"}`);
-  console.log(`Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`);
+  console.log(state.mode === "wallet_dex"
+    ? `DEX: RivrDEX (${state.dexSetup?.network ?? "not configured"})`
+    : `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`);
   console.log(risk ? `Max trade size: $${risk.maxTradeSizeUsd}` : "Max trade size: not configured");
   console.log(risk ? `Allowed assets: ${risk.allowedAssets.join(", ")}` : "Allowed assets: not configured");
   console.log(risk ? `Allowed pairs: ${risk.allowedPairs.join(", ")}` : "Allowed pairs: not configured");
@@ -549,13 +670,30 @@ function printReady(): void {
   console.log("");
   console.log("Agent is ready.");
   console.log(`Mode: ${state.mode}`);
-  console.log(`Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`);
+  console.log(state.mode === "wallet_dex"
+    ? `DEX: RivrDEX (${state.dexSetup?.network ?? "not configured"})`
+    : `Exchange(s): ${formatCexIntegrationList(getSelectedCexIntegrations(state))}`);
   console.log("Risk limits: configured");
   console.log("");
   printNextActions(state);
 }
 
 function printNextActions(state: ReturnType<typeof readOnboardingState>): void {
+  if (state.mode === "wallet_dex") {
+    const setup = state.dexSetup;
+    const connection = setup
+      ? `--network ${setup.network} --factory ${setup.factory}`
+      : "--network <network> --factory <factory-program-id>";
+
+    console.log("Next suggested actions:");
+    console.log(`1. List pools: vara-agent dex-pairs ${connection}`);
+    const varaToken = setup?.network === "testnet" ? "WTVARA" : "WVARA";
+    console.log(`2. Fetch a quote: vara-agent dex-quote --token-in WUSDT --token-out ${varaToken} --amount 10 --units human ${connection}`);
+    console.log(`3. Dry-run: vara-agent dex-swap --token-in WUSDT --token-out ${varaToken} --amount 10 --units human --mode dry-run ${connection}`);
+    console.log("Live DEX swaps remain blocked unless the user explicitly requests one and passes --confirm.");
+    return;
+  }
+
   if (state.mode === "cex_exchange") {
     const integrations = getSelectedCexIntegrations(state);
 

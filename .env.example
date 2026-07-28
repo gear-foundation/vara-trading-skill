@@ -7,6 +7,12 @@ VARA_AGENT_ALLOWED_QUOTES=USDT,USD,USDC,EUR
 # Future providers are kept in code but disabled in the active release flow.
 VARA_AGENT_ENABLE_FUTURE_PROVIDERS=false
 
+# RivrDEX on Vara Network. This is the known mainnet deployment; replace both
+# network and factory together when using another verified deployment.
+VARA_DEX_NETWORK=mainnet
+VARA_DEX_FACTORY=0x943b74e9655497ee984022c7ecd6c5016edacc8eaf3a372d81c95efa83dd3f21
+VARA_DEX_ACCOUNT=
+
 # Withdrawal capability is high risk and disabled by default.
 # Enable only if you intentionally want API withdrawals.
 VARA_AGENT_ENABLE_WITHDRAWALS=false

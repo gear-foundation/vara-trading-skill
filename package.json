@@ -1,7 +1,7 @@
 {
   "name": "vara-trading-skill",
-  "version": "0.1.4",
-  "description": "Local CLI and agent skill pack for CEX spot trading with VARA-first examples",
+  "version": "0.2.0",
+  "description": "Local CLI and agent skill pack for CEX spot trading and RivrDEX swaps on Vara",
   "type": "module",
   "license": "MIT",
   "author": "Gear Foundation",

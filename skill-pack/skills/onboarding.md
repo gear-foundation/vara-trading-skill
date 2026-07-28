@@ -2,7 +2,7 @@
 
 Use this skill before live trading setup or when the user asks how to connect the trading agent.
 
-Do not ask for API keys in chat. The user must configure credentials locally.
+Do not ask for API keys or wallet secrets in chat. Configure CEX credentials locally and keep DEX signing inside `vara-wallet`.
 
 Local setup files live in the user's home directory:
 
@@ -19,12 +19,12 @@ Preferred continuous setup:
 vara-agent onboarding interactive
 ```
 
-The agent should keep this command running and answer prompts by sending the user's selected option to the CLI. For example, if the user says "I want trade on MEXC", choose the MEXC option in the interactive wizard and continue to the next prompt instead of stopping and asking the user to say a magic phrase.
+Keep this command running and answer prompts from the user's choices. For example, choose MEXC for a CEX request or Wallet / DEX Trading for a RivrDEX request.
 
 At the risk warning step, show the full warning before asking for `1` or `2`:
 
 ```text
-This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.
+This agent can analyze spot markets and execute trades on supported CEXs and RivrDEX after setup.
 
 Crypto trading is risky. Start with dry-run or small amounts.
 ```
@@ -44,10 +44,10 @@ vara-agent onboarding --json
 ## Active Flow
 
 1. Welcome / Risk Warning
-2. Choose Exchange: MEXC, Gate.io, Coinbase, custom comma-separated selection, or all active exchanges
-3. Show exchange setup instructions
+2. Choose mode: CEX exchange or RivrDEX wallet trading
+3. Choose the exchange/DEX and show its setup instructions
 4. Confirm safety checklist
-5. Confirm credentials are saved locally
+5. Confirm credentials or configure an encrypted local wallet account
 6. Configure risk limits
 7. Validate setup
 8. Dry-run
@@ -59,6 +59,8 @@ The flow should be continuous until either the user cancels or the wizard reache
 When showing `Custom selection`, explain that the next answer must be comma-separated exchange IDs, for example `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`.
 
 Validation must test configured CEX API credentials by loading markets and fetching balances. Do not describe validation as only checking that env variables exist.
+
+For RivrDEX, validation must check `vara-wallet >= 0.20.3`, the selected local account, network connectivity, and the verified factory. The following `vara-agent onboarding dry-run` step must automatically fetch the first allowed pool and a read-only quote for 1 unit of its input token; it must not merely mark a checkbox. Use `WVARA` on mainnet and `WTVARA` on testnet; bare `VARA` is native value, not a `vara-wallet` VFT alias. Explain that native VARA must be wrapped with a separate `dex-wrap` transaction before selling, and that mainnet needs `17 VARA` native before swap or input plus `18 VARA` before wrap. One explicit confirmation may cover the fully disclosed wrap/auto-approve/swap/unwrap chain, while every state-changing `vara-agent` workflow command still carries `--confirm`. Use the bundled WVARA IDL.
 
 When the wizard pauses for MEXC credentials, make the local fields explicit:
 
@@ -97,3 +99,4 @@ Coinbase VARA note: `VARA/USDC` and `VARA/USD` are useful Coinbase market exampl
 - Withdrawal keys are separate and require explicit opt-in configuration.
 - Credentials must be stored in `~/.vara-trading-agent/.env`.
 - Live trading requires onboarding to be ready and the user to explicitly request live execution.
+- Live DEX swaps require the exact onboarded network, factory, account, directed pair, size limit, slippage limit, and `--confirm`.

@@ -1,6 +1,6 @@
 ---
 name: vara-trading-skill
-description: "Use when an agent needs to set up or operate the local vara-agent CLI for CEX spot trading: onboarding, market checks, balances, tickers, order books, explicit dry-run/live spot orders, order history, order watching, cancellations, and explicitly confirmed withdrawals. Active trading supports MEXC, Gate.io, and Coinbase. Do not use for investment advice, autonomous trading, or inferred trades."
+description: "Use when an agent needs to set up or operate the local vara-agent CLI for spot trading: CEX markets and explicit orders on MEXC, Gate.io, or Coinbase; native VARA wrapping/unwrapping plus RivrDEX pool discovery, quotes, and explicit dry-run/live swaps on Vara through vara-wallet; order management; and explicitly confirmed withdrawals. Do not use for investment advice, autonomous trading, or inferred trades."
 license: MIT
 metadata:
   author: gear-foundation
@@ -9,7 +9,7 @@ metadata:
 
 # Local Spot Trading Skill
 
-This skill package allows an AI agent to execute local CLI commands for CEX spot trading and routing actions. VARA remains a default route/example, but buy/sell commands support any active spot pair allowed by onboarding risk limits.
+Execute local CLI commands for CEX spot trading and RivrDEX swaps on Vara Network. Keep CEX API keys in local config and keep DEX signing inside encrypted `vara-wallet` accounts.
 
 The project does not run a backend. All commands execute locally on the user's machine.
 
@@ -29,13 +29,26 @@ fi
 
 If `vara-agent` is missing, stop and ask the user for permission to install it. Do not ask for API keys in chat.
 
+For a DEX request, also run:
+
+```bash
+if command -v vara-wallet >/dev/null 2>&1; then
+  echo "[PREFLIGHT] OK: vara-wallet present ($(vara-wallet --version 2>/dev/null || true))"
+else
+  echo "[PREFLIGHT] MISSING: install vara-wallet >= 0.20.3"
+fi
+```
+
+If `vara-wallet` is missing or older than `0.20.3`, stop and ask before installing/upgrading it. Never ask for a seed, mnemonic, passphrase, or decrypted wallet export.
+
 ## Supported Integration Types
 
 - Active CEX trading: MEXC, Gate.io, Coinbase
+- Active DEX trading: RivrDEX on Vara Network through `vara-wallet`
 - Future CEX trading: Crypto.com
 - Instant swap: Exolix, planned
 - Fiat on-ramp: Banxa, planned
-- Vara wallet: planned
+- Vara wallet: active for RivrDEX signing
 - Route aggregator: basic route discovery implemented
 
 ## Security Rules
@@ -59,6 +72,16 @@ If `vara-agent` is missing, stop and ask the user for permission to install it. 
 - Only execute a buy/sell command when the user explicitly asks to trade now.
 - Canceling an order requires an explicit order id and confirmation.
 - Never provide investment advice. Market data and order books are evidence, not instructions to trade.
+- Read `references/rivrdex-deployments.md` for known deployment addresses. Verify any override; never guess a program address.
+- Treat native VARA and WVARA as different assets. Before selling native VARA on RivrDEX, use the separate `dex-wrap` flow. It calls `VftNativeExchange/Mint` with attached native value using the bundled verified IDL.
+- Convert WVARA back to native VARA only through the separate `dex-unwrap` transaction. It calls `VftNativeExchange/BurnAll`, so it always consumes the account's full WVARA balance. Let `vara-wallet` calculate gas by default; use `--gas-limit` only as an explicit fallback.
+- Treat an explicitly confirmed native-VARA DEX trade as one disclosed staged workflow: wrap native input when needed, auto-approve and swap under the user's amount/slippage conditions, then unwrap WVARA output or residual WVARA back to native VARA. One user confirmation may authorize the complete non-atomic chain when every stage and the full `BurnAll` scope were disclosed in advance and the conditions do not change. Each state-changing `vara-agent` workflow command still carries its `--confirm` interlock. Read `skills/dex_trade.md` before executing any such workflow.
+- Use `dex-swap --mode dry-run` first. Dry-run must call quote only and must not approve, sign, or submit.
+- Require completed `wallet_dex` onboarding and `--confirm` for live DEX swaps.
+- Bind live DEX execution to the onboarded network, factory, and local wallet account.
+- On Vara mainnet, require at least `17 VARA` native immediately before a swap. Before wrapping `N VARA` for the full native-input workflow, require at least `N + 18 VARA`. For the verified mainnet pair, use the typed Pair call with the reviewed 150-billion gas limit by default; it can reserve `15 VARA`. Keep that limit exclusive to Pair swaps.
+- Derive the USD risk value from the WUSDT/WUSDC side of a fresh DEX quote. A manual `--estimated-value-usd` may increase that value but must never lower or replace it. Require the manual option only when neither side is USD-like.
+- Auto-approve is the default. For the verified mainnet pair, `vara-agent` must read the `.address` ActorId, clear any old allowance, approve and verify the exact quote-derived raw bound, execute the typed Pair call with 150-billion gas, and clear any remainder. `--skip-approve` is allowed only when the current allowance already equals that exact bound; cleanup remains mandatory.
 
 ## Recipe Files
 
@@ -66,7 +89,7 @@ Read only the recipe needed for the user's request:
 
 - `skills/install_agent.md` - install and connect this skill pack.
 - `skills/onboarding.md` - first-time setup and exchange selection.
-- `skills/get_routes.md` - discover CEX routes for an asset/quote pair.
+- `skills/get_routes.md` - discover CEX and RivrDEX routes for an asset/quote pair.
 - `skills/check_market.md` - verify a market exists and inspect limits/precision.
 - `skills/get_balance.md` - fetch account balances.
 - `skills/get_ticker.md` - fetch ticker data.
@@ -80,6 +103,13 @@ Read only the recipe needed for the user's request:
 - `skills/buy_spot.md`, `skills/sell_spot.md` - market spot orders.
 - `skills/limit_buy_spot.md`, `skills/limit_sell_spot.md` - limit spot orders.
 - `skills/withdrawal_guide.md`, `skills/withdrawal_check.md`, `skills/withdraw_asset.md` - explicit withdrawal flow.
+- `skills/dex_onboarding.md` - configure RivrDEX, `vara-wallet`, and DEX risk limits.
+- `skills/dex_pairs.md`, `skills/dex_pool.md`, `skills/dex_quote.md` - read-only RivrDEX discovery.
+- `skills/dex_wrap.md` - dry-run or explicitly confirmed conversion of native VARA to WVARA.
+- `skills/dex_unwrap.md` - dry-run or explicitly confirmed conversion of the full WVARA balance to native VARA.
+- `skills/dex_trade.md` - orchestrate wrap, exact auto-approval, the verified mainnet Pair call, allowance cleanup, and final unwrap for a user-facing native VARA trade.
+- `skills/dex_swap.md` - dry-run or explicitly confirmed live RivrDEX swap.
+- `references/rivrdex-deployments.md` - known RivrDEX factory and pair addresses; read it for mainnet DEX work.
 
 ## CLI
 
@@ -103,7 +133,7 @@ The agent should keep `vara-agent onboarding interactive` running, show the user
 When the wizard is at `Step 0 - Welcome / Risk Warning`, show the full warning text before asking the user to continue:
 
 ```text
-This agent can analyze spot markets and execute CEX trades on MEXC, Gate.io, and Coinbase after setup.
+This agent can analyze spot markets and execute trades on supported CEXs and RivrDEX after setup.
 
 Crypto trading is risky. Start with dry-run or small amounts.
 ```
@@ -111,6 +141,8 @@ Crypto trading is risky. Start with dry-run or small amounts.
 The wizard may pause at the credentials step because the user must create exchange API keys and edit `~/.vara-trading-agent/.env` locally. After the user says the keys are saved, continue the wizard from the existing state with `vara-agent onboarding interactive`.
 
 Onboarding validation must load markets and fetch balances for each selected CEX to test configured API credentials. Balance output should be presented as non-zero balances only, not raw CCXT account payloads.
+
+For `wallet_dex`, validation must check `vara-wallet >= 0.20.3`, the selected local account, and connectivity to the verified RivrDEX factory. Do not display or handle wallet secrets.
 
 Examples:
 
@@ -120,6 +152,7 @@ vara-agent init-config
 vara-agent install-skills
 vara-agent onboarding
 vara-agent onboarding understand
+vara-agent onboarding choose-mode --mode cex_exchange
 vara-agent onboarding choose-integration --integration mexc
 vara-agent onboarding choose-integration --integration gateio
 vara-agent onboarding choose-integration --integration coinbase
@@ -149,6 +182,14 @@ vara-agent limit-buy --provider mexc --symbol VARA/USDT --quote-amount 2 --price
 vara-agent limit-sell --provider mexc --symbol VARA/USDT --base-amount 1000 --price 0.000604 --mode dry-run
 vara-agent sell --provider mexc --symbol USDC/USDT --base-amount 10 --mode dry-run
 vara-agent sell --provider mexc --symbol VARA/USDT --base-amount 100 --mode dry-run
+vara-agent onboarding choose-mode --mode wallet_dex
+vara-agent onboarding choose-integration --integration rivrdex
+vara-agent dex-pairs --network mainnet
+vara-agent dex-pool --token0 WUSDT --token1 WVARA --network mainnet
+vara-agent dex-quote --token-in WUSDT --token-out WVARA --amount 10 --units human --network mainnet
+vara-agent dex-wrap --amount 10 --units human --network mainnet --mode dry-run
+vara-agent dex-unwrap --network mainnet --mode dry-run
+vara-agent dex-swap --token-in WUSDT --token-out WVARA --amount 10 --units human --mode dry-run --network mainnet
 ```
 
 Do not use live trading unless explicitly requested.
@@ -179,12 +220,12 @@ the agent must not call buy commands.
 
 ## Onboarding
 
-Before asking for any API key setup, use the wizard:
+Before asking for any API key or wallet setup, use the wizard:
 
 1. Welcome / Risk Warning
-2. Choose Exchange: MEXC, Gate.io, Coinbase, custom comma-separated selection, or all active exchanges
-3. Show exchange-specific setup instructions
-4. Connect credentials
+2. Choose mode: CEX exchange or RivrDEX wallet trading
+3. Choose exchange/DEX and show integration-specific setup instructions
+4. Connect credentials or configure a local encrypted wallet account
 5. Configure risk limits
 6. Validate setup
 7. Dry-run
@@ -198,8 +239,19 @@ Supported active first release exchanges:
 - Coinbase
 - Any comma-separated exchange combination, for example `mexc,coinbase`, `gateio,coinbase`, or `mexc,gateio`
 - All active exchanges
+- RivrDEX on Vara Network through `vara-wallet`
 
-Paper Trading, Exolix, Banxa, Wallet / DEX, and Crypto.com are kept as future plans.
+Paper Trading, Exolix, Banxa, and Crypto.com are kept as future plans.
+
+For RivrDEX:
+
+1. Run `vara-wallet wallet list`; create/import a dedicated limited-balance account locally when needed.
+2. Read `references/rivrdex-deployments.md` and verify the listed factory before live use.
+3. Store only `VARA_DEX_NETWORK`, `VARA_DEX_FACTORY`, and `VARA_DEX_ACCOUNT` in `~/.vara-trading-agent/.env`.
+4. Configure `WUSDT/WVARA` and/or `WVARA/WUSDT` on mainnet. These are the tokenized aliases for the deployed VARA/USDT pair.
+5. Explain that selling native VARA requires a separate `dex-wrap` transaction and that the pool returns WVARA when buying. Use `dex-unwrap` to return the full WVARA balance to native VARA. One confirmation may cover wrap, auto-approval, swap, allowance cleanup, and unwrap when the complete non-atomic chain and `BurnAll` scope are disclosed in advance; keep `--confirm` on every state-changing `vara-agent` workflow command. Use the bundled IDL; accept `--idl` only for an explicitly verified override.
+6. Validate setup, then run `vara-agent onboarding dry-run`; it must automatically fetch the configured pool and a quote without selecting an account, approving, signing, or submitting.
+7. Execute live only for an explicit user request using `--mode live --confirm`.
 
 For CEX trading, explain that the user must:
 

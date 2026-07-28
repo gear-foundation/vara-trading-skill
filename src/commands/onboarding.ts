@@ -4,6 +4,7 @@ import {
   chooseIntegration,
   chooseTradingMode,
   completeDryRun,
+  configureDexSetup,
   configureExolixSetup,
   configurePaperTrading,
   configureRiskLimits,
@@ -17,9 +18,11 @@ import {
   selectExolixExecutionMode,
   validateOnboardingSetup,
   type ExolixExecutionMode,
+  type DexSetup,
   type RiskLimits,
 } from "../onboarding.js";
 import { printError, printOk } from "../json.js";
+import { getDexFactory } from "../config.js";
 import { runInteractiveOnboarding } from "./onboardingInteractive.js";
 
 export function registerOnboardingCommand(program: Command): void {
@@ -62,7 +65,7 @@ export function registerOnboardingCommand(program: Command): void {
   onboarding
     .command("choose-mode")
     .description("Choose trading mode")
-    .requiredOption("--mode <mode>", "cex_exchange")
+    .requiredOption("--mode <mode>", "cex_exchange | wallet_dex")
     .action((options) => {
       handle(onboarding, "onboarding_choose_mode", () => chooseTradingMode(options.mode));
     });
@@ -78,7 +81,7 @@ export function registerOnboardingCommand(program: Command): void {
   onboarding
     .command("choose-integration")
     .description("Choose provider or exchange for the selected mode")
-    .requiredOption("--integration <integration>", "mexc | gateio | coinbase | all | comma-separated list")
+    .requiredOption("--integration <integration>", "mexc | gateio | coinbase | rivrdex | all | comma-separated CEX list")
     .action((options) => {
       handle(onboarding, "onboarding_choose_integration", () =>
         chooseIntegration(options.integration),
@@ -163,6 +166,34 @@ export function registerOnboardingCommand(program: Command): void {
     });
 
   onboarding
+    .command("configure-dex")
+    .description("Configure RivrDEX network, verified factory, and local vara-wallet account")
+    .requiredOption("--network <network>", "mainnet | testnet | local")
+    .option("--factory <address>", "factory address; defaults to the known mainnet deployment")
+    .requiredOption("--account <name>", "existing local vara-wallet account name")
+    .action((options) => {
+      handle(onboarding, "onboarding_configure_dex", () => {
+        const network = dexNetworkOption(options.network);
+        const factory = options.factory
+          ? String(options.factory)
+          : getDexFactory(network);
+
+        if (!factory) {
+          throw new Error(
+            "--factory is required because this network has no known RivrDEX deployment",
+          );
+        }
+
+        return configureDexSetup({
+          integration: "rivrdex",
+          network,
+          factory,
+          account: String(options.account),
+        } satisfies DexSetup);
+      });
+    });
+
+  onboarding
     .command("configure-risk")
     .description("Configure risk limits")
     .requiredOption("--max-trade-size-usd <amount>", "maximum trade size in USD")
@@ -186,7 +217,7 @@ export function registerOnboardingCommand(program: Command): void {
 
   onboarding
     .command("dry-run")
-    .description("Mark the required dry-run as completed")
+    .description("Run the DEX quote preflight or mark the required non-DEX dry-run as completed")
     .action(() => {
       handle(onboarding, "onboarding_dry_run", completeDryRun);
     });
@@ -281,4 +312,12 @@ function rateTypeOption(value: unknown): "fixed" | "float" {
   }
 
   throw new Error('rate-type must be "fixed" or "float"');
+}
+
+function dexNetworkOption(value: unknown): DexSetup["network"] {
+  if (value === "mainnet" || value === "testnet" || value === "local") {
+    return value;
+  }
+
+  throw new Error('network must be "mainnet", "testnet", or "local"');
 }

@@ -16,6 +16,17 @@ vara-agent balance --provider "{{provider}}"
 vara-agent open-orders --provider "{{provider}}" --symbols "{{symbols}}" --limit "{{limit}}"
 ```
 
+For RivrDEX, use only read-only discovery, pool, quote, and balance calls:
+
+```bash
+vara-agent dex-pairs --network mainnet
+vara-agent dex-pool --token0 WVARA --token1 WUSDT --network mainnet
+vara-agent dex-quote --token-in "{{token_in}}" --token-out "{{token_out}}" --amount "{{amount}}" --units human --network mainnet
+vara-wallet --network mainnet --account "{{account}}" --json balance
+vara-wallet --network mainnet --account "{{account}}" --json vft balance WVARA
+vara-wallet --network mainnet --account "{{account}}" --json vft balance WUSDT
+```
+
 ## Guidance Rules
 
 - Do not provide investment advice.
@@ -23,7 +34,10 @@ vara-agent open-orders --provider "{{provider}}" --symbols "{{symbols}}" --limit
 - Explain tradeoffs using current market data, fees, spread, liquidity, order size, and risk limits.
 - Present options, not instructions.
 - Prefer dry-run as the next step when the user is exploring.
+- For DEX comparisons, explain pool price impact, slippage, non-atomic wrap/approve/swap/unwrap stages, the full-balance scope of `BurnAll`, and the native gas reserve. Do not call a quote field a fee when `vara-wallet` did not return one.
+- Derive the WVARA/WUSDT USD risk value from the fresh quote's WUSDT side. A manual estimate must not lower it.
 - Switch to `buy_spot`, `sell_spot`, `limit_buy_spot`, or `limit_sell_spot` only after the user explicitly asks to place or simulate a specific order.
+- Switch to `dex_trade.md` or `dex_swap.md` only after the user explicitly asks to execute or simulate a specific swap.
 - Never infer a live order from analysis or discussion.
 - Never ask for API secrets in chat.
 
@@ -47,4 +61,4 @@ When discussing maker-style trading:
    - maker-style two-sided plan: can capture spread, has inventory risk
    - wait/no trade: avoids execution risk
 4. State what dry-run command could be used next.
-5. Ask for explicit confirmation only if the user wants an order placed.
+5. Ask for explicit confirmation only if the user wants an order or swap placed.

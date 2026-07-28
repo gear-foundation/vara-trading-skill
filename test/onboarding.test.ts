@@ -48,9 +48,19 @@ test("chooseIntegration accepts custom CEX integration combinations", async () =
   assert.deepEqual(onboarding.getSelectedCexIntegrations(state), ["mexc", "coinbase"]);
 });
 
-test("choose exchange screen explains custom selection format", async () => {
+test("choose mode screen includes both CEX and DEX", async () => {
   await onboarding.resetOnboarding();
   const state = await onboarding.acceptRiskWarning();
+  const output = onboarding.renderCurrentOnboardingStep(state);
+
+  assert.match(output, /choose-mode --mode cex_exchange/);
+  assert.match(output, /choose-mode --mode wallet_dex/);
+});
+
+test("choose exchange screen explains custom selection format", async () => {
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+  const state = await onboarding.chooseTradingMode("cex_exchange");
   const output = onboarding.renderCurrentOnboardingStep(state);
 
   assert.match(output, /Custom selection - enter exchange IDs separated by commas/);
@@ -176,6 +186,266 @@ test("live trading guard blocks pairs outside onboarding risk limits", () => {
     () => onboarding.assertCexLiveTradingReady("mexc", "USDC/USDT", "2"),
     /Allowed pairs: VARA\/USDT/,
   );
+});
+
+test("wallet_dex onboarding validates local wallet and RivrDEX factory", async () => {
+  const factory = `0x${"ab".repeat(32)}`;
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+  await onboarding.chooseTradingMode("wallet_dex");
+  await onboarding.chooseIntegration("rivrdex");
+  await onboarding.confirmChecklist();
+  await onboarding.configureDexSetup({
+    integration: "rivrdex",
+    network: "testnet",
+    factory,
+    account: "dex-agent",
+  });
+  await onboarding.configureRiskLimits({
+    maxTradeSizeUsd: 25,
+    allowedAssets: ["WUSDT", "WVARA"],
+    allowedPairs: ["WUSDT/WVARA"],
+    maxSlippagePercent: 1,
+  });
+
+  const state = await onboarding.validateOnboardingSetup(undefined, () => ({
+    validateSetup: async (account) => ({
+      version: "0.20.6",
+      account,
+      pairs: [],
+    }),
+  }));
+
+  assert.equal(state.validation?.ok, true);
+  assert.match(state.validation?.notes.join("\n") ?? "", /RivrDEX factory is reachable/);
+});
+
+test("wallet_dex onboarding dry-run executes a read-only pool and quote preflight", async () => {
+  const factory = `0x${"ab".repeat(32)}`;
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+  await onboarding.chooseTradingMode("wallet_dex");
+  await onboarding.chooseIntegration("rivrdex");
+  await onboarding.confirmChecklist();
+  await onboarding.configureDexSetup({
+    integration: "rivrdex",
+    network: "testnet",
+    factory,
+    account: "dex-agent",
+  });
+  await onboarding.configureRiskLimits({
+    maxTradeSizeUsd: 25,
+    allowedAssets: ["WUSDT", "WVARA"],
+    allowedPairs: ["WUSDT/WVARA"],
+    maxSlippagePercent: 1,
+  });
+  await onboarding.validateOnboardingSetup(undefined, () => ({
+    validateSetup: async (account) => ({
+      version: "0.20.6",
+      account,
+      pairs: [],
+    }),
+  }));
+  const calls: Array<{ action: string; value: unknown }> = [];
+
+  const state = await onboarding.completeDryRun(() => ({
+    pool: async (token0, token1) => {
+      calls.push({ action: "pool", value: [token0, token1] });
+      return { reserve0: "1", reserve1: "2" };
+    },
+    quote: async (input) => {
+      calls.push({ action: "quote", value: input });
+      return { amountIn: "1000000", amountOut: "2000000000" };
+    },
+  }));
+
+  assert.deepEqual(calls, [
+    { action: "pool", value: ["WUSDT", "WVARA"] },
+    {
+      action: "quote",
+      value: {
+        tokenIn: "WUSDT",
+        tokenOut: "WVARA",
+        amount: "1",
+        units: "human",
+      },
+    },
+  ]);
+  assert.equal(state.dryRun?.ok, true);
+  assert.equal(state.step, "final_confirmation");
+  assert.match(state.dryRun?.notes.join("\n") ?? "", /pool and quote preflight completed/);
+});
+
+test("wallet_dex onboarding remains blocked when quote preflight fails", async () => {
+  const factory = `0x${"ab".repeat(32)}`;
+  await onboarding.resetOnboarding();
+  await onboarding.acceptRiskWarning();
+  await onboarding.chooseTradingMode("wallet_dex");
+  await onboarding.chooseIntegration("rivrdex");
+  await onboarding.confirmChecklist();
+  await onboarding.configureDexSetup({
+    integration: "rivrdex",
+    network: "testnet",
+    factory,
+    account: "dex-agent",
+  });
+  await onboarding.configureRiskLimits({
+    maxTradeSizeUsd: 25,
+    allowedAssets: ["WUSDT", "WVARA"],
+    allowedPairs: ["WUSDT/WVARA"],
+    maxSlippagePercent: 1,
+  });
+  await onboarding.validateOnboardingSetup(undefined, () => ({
+    validateSetup: async (account) => ({
+      version: "0.20.6",
+      account,
+      pairs: [],
+    }),
+  }));
+
+  await assert.rejects(() => onboarding.completeDryRun(() => ({
+    pool: async () => ({ reserves: [] }),
+    quote: async () => {
+      throw new Error("quote unavailable");
+    },
+  })), /RivrDEX quote preflight failed: quote unavailable/);
+
+  const state = onboarding.readOnboardingState();
+  assert.equal(state.step, "dry_run");
+  assert.equal(state.dryRun, undefined);
+});
+
+test("live DEX guard enforces verified wallet, pair, size, and slippage", () => {
+  const factory = `0x${"ab".repeat(32)}`;
+  writeReadyState({
+    mode: "wallet_dex",
+    integration: "rivrdex",
+    integrations: undefined,
+    dexSetup: {
+      integration: "rivrdex",
+      network: "mainnet",
+      factory,
+      account: "dex-agent",
+    },
+    riskLimits: {
+      maxTradeSizeUsd: 25,
+      allowedAssets: ["WUSDT", "WVARA"],
+      allowedPairs: ["WUSDT/WVARA"],
+      maxSlippagePercent: 1,
+    },
+  });
+
+  assert.doesNotThrow(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory,
+    account: "dex-agent",
+    tokenIn: "WUSDT",
+    tokenOut: "WVARA",
+    estimatedTradeSizeUsd: "10",
+    slippageBps: 100,
+  }));
+
+  assert.throws(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory,
+    account: "dex-agent",
+    tokenIn: "WUSDT",
+    tokenOut: "WVARA",
+    estimatedTradeSizeUsd: "10",
+    slippageBps: 101,
+  }), /slippage 101 bps exceeds onboarding limit 100 bps/);
+
+  assert.throws(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory,
+    account: "other-wallet",
+    tokenIn: "WUSDT",
+    tokenOut: "WVARA",
+    estimatedTradeSizeUsd: "10",
+    slippageBps: 100,
+  }), /blocked for wallet account other-wallet/);
+
+  assert.throws(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory: `0x${"cd".repeat(32)}`,
+    account: "dex-agent",
+    tokenIn: "WUSDT",
+    tokenOut: "WVARA",
+    estimatedTradeSizeUsd: "10",
+    slippageBps: 100,
+  }), /factory other than the one verified during onboarding/);
+
+  assert.throws(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory,
+    account: "dex-agent",
+    tokenIn: "WUSDT",
+    tokenOut: "WUSDC",
+    estimatedTradeSizeUsd: "10",
+    slippageBps: 100,
+  }), /Allowed pairs: WUSDT\/WVARA/);
+
+  assert.throws(() => onboarding.assertDexLiveTradingReady({
+    integration: "rivrdex",
+    network: "mainnet",
+    factory,
+    account: "dex-agent",
+    tokenIn: "WUSDT",
+    tokenOut: "WVARA",
+    estimatedTradeSizeUsd: "26",
+    slippageBps: 100,
+  }), /estimated quote value 26 USD exceeds configured max trade size 25 USD/);
+});
+
+test("live WVARA mint guard binds account, wrapper, asset, and USD limit", () => {
+  const factory = `0x${"ab".repeat(32)}`;
+  const wrapper = "0x29c42c668012b1ce20720e4615229215023281ef4676fdc77bf047d7fbcb9d17";
+  writeReadyState({
+    mode: "wallet_dex",
+    integration: "rivrdex",
+    integrations: undefined,
+    dexSetup: {
+      integration: "rivrdex",
+      network: "mainnet",
+      factory,
+      account: "dex-agent",
+    },
+    riskLimits: {
+      maxTradeSizeUsd: 25,
+      allowedAssets: ["WUSDT", "WVARA"],
+      allowedPairs: ["WVARA/WUSDT"],
+      maxSlippagePercent: 1,
+    },
+  });
+
+  assert.doesNotThrow(() => onboarding.assertDexWrapReady({
+    network: "mainnet",
+    account: "dex-agent",
+    wrappedToken: "WVARA",
+    wrappedTokenAddress: wrapper,
+    estimatedValueUsd: "10",
+  }));
+
+  assert.throws(() => onboarding.assertDexWrapReady({
+    network: "mainnet",
+    account: "dex-agent",
+    wrappedToken: "WVARA",
+    wrappedTokenAddress: `0x${"cd".repeat(32)}`,
+    estimatedValueUsd: "10",
+  }), /unverified wrapper program/);
+
+  assert.throws(() => onboarding.assertDexWrapReady({
+    network: "mainnet",
+    account: "dex-agent",
+    wrappedToken: "WVARA",
+    wrappedTokenAddress: wrapper,
+    estimatedValueUsd: "26",
+  }), /estimated quote value 26 USD exceeds configured max trade size 25 USD/);
 });
 
 async function resetConfiguredCexState(): Promise<void> {
